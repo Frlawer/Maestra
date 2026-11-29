@@ -181,7 +181,7 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
         {!hasDrawn && (
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-slate-400 select-none">
             <span className="text-sm font-medium text-slate-500 bg-slate-100/90 px-3 py-1 rounded-full border border-slate-200/80 shadow-xs">
-              Firme dentro del recuadro
+              Firme aquí
             </span>
             <span className="text-xs text-slate-400 mt-1">
               (Use su dedo, lápiz táctil o mouse)
@@ -191,8 +191,8 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
 
         {/* Baseline guide */}
         <div className="absolute left-6 right-6 bottom-8 border-b border-slate-200/60 pointer-events-none select-none flex justify-between text-[10px] text-slate-300 font-mono">
-          <span>✕ LÍNEA DE FIRMA</span>
-          <span>VALIDEZ DIGITAL</span>
+          <span>✘</span>
+          <span>FIRMA</span>
         </div>
 
         <canvas
@@ -201,7 +201,7 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
-          className="w-full h-[180px] touch-none cursor-crosshair relative z-10"
+          className="w-full h-[220px] touch-none cursor-crosshair relative z-10"
           style={{ touchAction: 'none' }}
         />
 

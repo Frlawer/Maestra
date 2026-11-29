@@ -99,6 +99,9 @@ export const CargosPuestosModule: React.FC = () => {
 
   useEffect(() => {
     refreshData();
+    if (dataService.getSisoLicenses().length === 0) {
+      dataService.refreshSisoFromSupabase();
+    }
     const unsub = dataService.subscribe(() => {
       refreshData();
     });
@@ -354,7 +357,10 @@ export const CargosPuestosModule: React.FC = () => {
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             onClick={async () => {
-              await dataService.refreshFromSupabase();
+              await Promise.all([
+                dataService.refreshFromSupabase(),
+                dataService.refreshSisoFromSupabase(),
+              ]);
               refreshData();
             }}
             className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs sm:text-sm border border-slate-200 transition-all cursor-pointer"
@@ -565,9 +571,10 @@ export const CargosPuestosModule: React.FC = () => {
                               const isSpecialNote = asig.notaEspecial || (!ag && asig.observacion);
                               const noteText = asig.notaEspecial || asig.observacion || '';
 
-                              // Check if agent has active license
+                              // Check if agent has active license (Solicitudes o SISO)
                               const activeLic = ag ? (
                                 (ag.employeeNumber && activeLicensesMap.get(ag.employeeNumber.trim().toLowerCase())) ||
+                                (ag.legajo && activeLicensesMap.get(String(ag.legajo).trim().toLowerCase())) ||
                                 (ag.dni && activeLicensesMap.get(ag.dni.replace(/\D/g, ''))) ||
                                 (ag.id && activeLicensesMap.get(ag.id))
                               ) : null;
@@ -611,9 +618,9 @@ export const CargosPuestosModule: React.FC = () => {
                                       {activeLic ? (
                                         <span
                                           className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 border border-rose-300"
-                                          title={`Licencia: ${activeLic.licenseType} (${formatDMY(activeLic.dateFrom)} al ${formatDMY(activeLic.dateTo)})`}
+                                          title={`${activeLic.source === 'SISO' ? `Licencia SISO (${activeLic.status})` : `Licencia (${activeLic.status})`}: ${activeLic.licenseType} (${formatDMY(activeLic.dateFrom)} al ${formatDMY(activeLic.dateTo)})`}
                                         >
-                                          🔴 Licencia (hasta {formatDMY(activeLic.dateTo)})
+                                          🔴 Licencia{activeLic.source === 'SISO' ? ' SISO' : ''} (hasta {formatDMY(activeLic.dateTo)})
                                         </span>
                                       ) : (
                                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1 rounded border border-emerald-200">

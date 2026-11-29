@@ -80,7 +80,7 @@ function formatSeccionDisplay(raw?: string | null): string {
  */
 export function normalizeSisoDate(dateStr: string): string {
   if (!dateStr) return '';
-  const trimmed = dateStr.trim();
+  const trimmed = String(dateStr).trim().split(/[T\s]/)[0].trim();
   const dmyMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
   if (dmyMatch) {
     const day = dmyMatch[1].padStart(2, '0');
@@ -849,6 +849,9 @@ class DataService {
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'tipos_licencias' }, () => {
           this.scheduleRefreshFromSupabase();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'siso_licencias' }, () => {
+          this.refreshSisoFromSupabase();
         })
         .subscribe();
     } catch (e) {
@@ -2536,19 +2539,63 @@ class DataService {
       }
     >();
 
+    const setEntry = (
+      key: string,
+      info: {
+        source: 'Solicitud' | 'SISO';
+        licenseType: string;
+        dateFrom: string;
+        dateTo: string;
+        status: string;
+      }
+    ) => {
+      if (!key || key === '0') return;
+      const existing = map.get(key);
+      if (!existing || info.dateTo > existing.dateTo) {
+        map.set(key, info);
+      }
+    };
+
     for (const r of this.requests) {
       if (['Autorizada', 'Justificada', 'Completada', 'Descuento', 'Pendiente'].includes(r.status)) {
-        if (r.dateFrom <= today && r.dateTo >= today) {
+        const normFrom = normalizeSisoDate(r.dateFrom);
+        const normTo = normalizeSisoDate(r.dateTo);
+        if (normFrom && normTo && normFrom <= today && normTo >= today) {
           const info = {
             source: r.source,
             licenseType: `${r.licenseTypeCode} - ${r.licenseTypeName}`,
-            dateFrom: r.dateFrom,
-            dateTo: r.dateTo,
+            dateFrom: normFrom,
+            dateTo: normTo,
             status: r.status,
           };
-          if (r.employeeNumber) map.set(r.employeeNumber.trim().toLowerCase(), info);
-          if (r.agentDni) map.set(r.agentDni.replace(/\D/g, ''), info);
+          if (r.employeeNumber) setEntry(r.employeeNumber.trim().toLowerCase(), info);
+          if (r.agentDni) setEntry(r.agentDni.replace(/\D/g, ''), info);
         }
+      }
+    }
+
+    for (const s of this.sisoLicenses) {
+      const normFrom = normalizeSisoDate(String(s.desde || s.fecha_desde || ''));
+      const normTo = normalizeSisoDate(String(s.hasta || s.fecha_hasta || ''));
+      if (!normFrom || !normTo) continue;
+
+      if (normFrom <= today && normTo >= today) {
+        const codePart = String(s.codLicencia || s.cod_licencia || '').trim();
+        const tipoPart = String(s.tipo || '').trim();
+        const licenseType = [codePart, tipoPart].filter(Boolean).join(' - ') || 'Licencia Médica SISO';
+
+        const info = {
+          source: 'SISO' as const,
+          licenseType,
+          dateFrom: normFrom,
+          dateTo: normTo,
+          status: String(s.justifica || 'SISO').trim(),
+        };
+
+        const rawLegajo = String(s.nro_empleado ?? s.nroEmpleado ?? '').trim().toLowerCase();
+        const rawDni = String(s.dni || '').replace(/\D/g, '');
+        if (rawLegajo) setEntry(rawLegajo, info);
+        if (rawDni) setEntry(rawDni, info);
       }
     }
 
