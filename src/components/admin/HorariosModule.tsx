@@ -934,18 +934,18 @@ export const HorariosModule: React.FC = () => {
               <table className="w-full text-left border-collapse min-w-[980px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs font-bold uppercase tracking-wider">
-                    <th className="py-3 px-4 w-36 border-r border-slate-200">Módulo / Horario</th>
+                    <th className="py-3 px-4 w-36 border-r border-slate-400">Módulo / Horario</th>
                     {gridData.dias.map((dia) => (
-                      <th key={dia} className="py-3 px-4 text-center border-r border-slate-200 last:border-r-0">
+                      <th key={dia} className="py-3 px-4 text-center border-r border-slate-400 last:border-r-0">
                         {dia}
                       </th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 text-xs">
+                <tbody className="divide-y divide-slate-400 text-xs">
                   {gridData.timeSlots.map((slot, slotIdx) => (
                     <tr key={slot.nombre} className="hover:bg-slate-50/50">
-                      <td className="py-3.5 px-4 bg-slate-50/70 border-r border-slate-200 font-mono text-slate-700 font-bold">
+                      <td className="py-3.5 px-4 bg-slate-50/70 border-r border-slate-400 font-mono text-slate-700 font-bold">
                         <div className="text-[11px] text-slate-900 leading-tight">{slot.nombre}</div>
                         <div className="text-[10px] text-slate-400 mt-0.5">{slot.horaIngreso} a {slot.horaSalida}</div>
                       </td>
@@ -956,20 +956,17 @@ export const HorariosModule: React.FC = () => {
                           return (
                             <td
                               key={dia}
-                              className={`p-2 border-r border-slate-200 last:border-r-0 align-top transition-colors ${
+                              className={`p-1 border-r border-slate-400 last:border-r-0 align-top transition-colors ${
                                 isEpa ? 'bg-indigo-50/60' : 'bg-blue-50/40'
                               }`}
                             >
                               {isEpa && (
-                                <div className="flex items-center justify-between gap-1 mb-1.5">
+                                <div className="flex justify-center gap-1 mb-1">
                                   <span
                                     title="Espacio Pedagógico Articulado (dupla docente)"
                                     className="text-[9px] font-black tracking-wide uppercase px-1.5 py-0.5 rounded bg-indigo-600 text-white"
                                   >
                                     EPA
-                                  </span>
-                                  <span className="text-[9px] font-semibold text-indigo-700">
-                                    Dupla
                                   </span>
                                 </div>
                               )}
@@ -998,9 +995,9 @@ export const HorariosModule: React.FC = () => {
                                       </div>
                                       <button
                                         onClick={() => handleOpenEdit(entry.cargo)}
-                                        className="text-[10px] font-bold text-blue-600 hover:text-blue-800 block pt-0.5 text-left"
+                                        className="text-[8px] font-bold text-blue-600 hover:text-blue-800 block pt-0.5 text-left"
                                       >
-                                        Editar horario
+                                        Editar
                                       </button>
                                     </div>
                                   );
@@ -1012,7 +1009,7 @@ export const HorariosModule: React.FC = () => {
                         return (
                           <td
                             key={dia}
-                            className="p-3 border-r border-slate-200 last:border-r-0 text-center text-slate-300 italic"
+                            className="p-3 border-r border-slate-400 last:border-r-0 text-center text-slate-300 italic"
                           >
                             <span className="text-[11px] text-slate-300 block mb-1">Libre</span>
                             {gridData.matchingCargos.length > 0 && (
