@@ -30,9 +30,9 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
       const prevData = hasDrawn ? canvas.toDataURL() : null;
 
       canvas.width = rect.width * dpr;
-      canvas.height = 350 * dpr; // standard height for signature pad
+      canvas.height = 360 * dpr; // standard height for signature pad
       canvas.style.width = `${rect.width}px`;
-      canvas.style.height = `350px`;
+      canvas.style.height = `360px`;
 
       const ctx = canvas.getContext('2d');
       if (ctx) {
@@ -45,7 +45,7 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
         if (prevData) {
           const img = new Image();
           img.onload = () => {
-            ctx.drawImage(img, 0, 0, rect.width, 350);
+            ctx.drawImage(img, 0, 0, rect.width, 360);
           };
           img.src = prevData;
         }
@@ -140,7 +140,7 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
     if (!ctx) return;
 
     const rect = canvas.getBoundingClientRect();
-    ctx.clearRect(0, 0, rect.width, 180);
+    ctx.clearRect(0, 0, rect.width, 360);
     setHasDrawn(false);
     setStrokeCount(0);
     onSignatureChange(null);
@@ -169,7 +169,7 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
 
       {/* Signature Box */}
       <div 
-        className={`relative w-full h-[350px] rounded-xl bg-white border-2 border-dashed transition-all overflow-hidden shadow-inner ${
+        className={`relative w-full h-[360px] rounded-xl bg-white border-2 border-dashed transition-all overflow-hidden shadow-inner ${
           requiredError 
             ? 'border-red-400 bg-red-50/20 ring-2 ring-red-100' 
             : hasDrawn 
@@ -201,7 +201,7 @@ export const SignatureCanvas: React.FC<SignatureCanvasProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
-          className="w-full h-[350px] touch-none cursor-crosshair relative z-10"
+          className="w-full h-[360px] touch-none cursor-crosshair relative z-10"
           style={{ touchAction: 'none' }}
         />
 
