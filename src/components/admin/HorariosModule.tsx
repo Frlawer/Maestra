@@ -367,7 +367,13 @@ export const HorariosModule: React.FC = () => {
     return MODULOS_MANANA;
   }, [editingCargo]);
 
-  // Timetable grid data calculation
+  // Helper: convert HH:mm to minutes from midnight
+  const timeToMinutes = (hhmm: string): number => {
+    const [h, m] = (hhmm || '00:00').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+
+  // Timetable grid data calculation (solo horarios regulares de clase; articulación no se muestra en la parrilla)
   const gridData = useMemo(() => {
     // Cargos matching selected curso and division
     const matchingCargos = cargos.filter((c) => {
@@ -381,31 +387,32 @@ export const HorariosModule: React.FC = () => {
     const timeSlots = isTarde ? MODULOS_TARDE : isVesper ? MODULOS_VESPERTINO : MODULOS_MANANA;
     const dias = DIAS_SEMANA.slice(0, 5); // Lunes a Viernes
 
-    // Build matrix: [slotIndex][diaIndex] -> Cargo & Horario block
-    const matrix: Array<Array<{ cargo: Cargo; horario: Horario; isArt: boolean } | null>> = [];
+    // Build matrix: [slotIndex][diaIndex] -> Array<{ cargo, horario }>
+    const matrix: Array<Array<Array<{ cargo: Cargo; horario: Horario }>>> = [];
 
     timeSlots.forEach((slot) => {
-      const row: Array<{ cargo: Cargo; horario: Horario; isArt: boolean } | null> = [];
+      const slotStart = timeToMinutes(slot.horaIngreso);
+      const slotEnd = timeToMinutes(slot.horaSalida);
+      const row: Array<Array<{ cargo: Cargo; horario: Horario }>> = [];
+
       dias.forEach((dia) => {
-        let found: { cargo: Cargo; horario: Horario; isArt: boolean } | null = null;
+        const entries: Array<{ cargo: Cargo; horario: Horario }> = [];
+        const seenCargoIds = new Set<string>();
+
         for (const c of matchingCargos) {
-          // Regular schedules
-          if (c.horarios) {
-            const hMatch = c.horarios.find((h) => h.dia === dia && h.horaIngreso === slot.horaIngreso);
-            if (hMatch) {
-              found = { cargo: c, horario: hMatch, isArt: false };
-              break;
-            }
-          }
-          // Articulation schedules
-          if ((c.tieneArticulacion || c.tiene_art) && c.horarioArticulacion) {
-            if (c.horarioArticulacion.dia === dia && c.horarioArticulacion.horaIngreso === slot.horaIngreso) {
-              found = { cargo: c, horario: c.horarioArticulacion, isArt: true };
-              break;
-            }
+          if (!c.horarios || c.horarios.length === 0) continue;
+          const hMatch = c.horarios.find((h) => {
+            if (h.articulacion || h.dia !== dia) return false;
+            const hStart = timeToMinutes(h.horaIngreso);
+            const hEnd = timeToMinutes(h.horaSalida);
+            return hStart < slotEnd && slotStart < hEnd;
+          });
+          if (hMatch && !seenCargoIds.has(c.id)) {
+            seenCargoIds.add(c.id);
+            entries.push({ cargo: c, horario: hMatch });
           }
         }
-        row.push(found);
+        row.push(entries);
       });
       matrix.push(row);
     });
@@ -924,7 +931,7 @@ export const HorariosModule: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[700px]">
+              <table className="w-full text-left border-collapse min-w-[980px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs font-bold uppercase tracking-wider">
                     <th className="py-3 px-4 w-36 border-r border-slate-200">Módulo / Horario</th>
@@ -943,41 +950,61 @@ export const HorariosModule: React.FC = () => {
                         <div className="text-[10px] text-slate-400 mt-0.5">{slot.horaIngreso} a {slot.horaSalida}</div>
                       </td>
                       {gridData.dias.map((dia, diaIdx) => {
-                        const cell = gridData.matrix[slotIdx][diaIdx];
-                        if (cell) {
-                          const doc = docentesMap.get(cell.cargo.id);
+                        const cellEntries = gridData.matrix[slotIdx][diaIdx];
+                        if (cellEntries && cellEntries.length > 0) {
+                          const isEpa = cellEntries.length > 1;
                           return (
                             <td
                               key={dia}
-                              className={`p-2.5 border-r border-slate-200 last:border-r-0 transition-colors ${
-                                cell.isArt ? 'bg-purple-50/60' : 'bg-blue-50/40'
+                              className={`p-2 border-r border-slate-200 last:border-r-0 align-top transition-colors ${
+                                isEpa ? 'bg-indigo-50/60' : 'bg-blue-50/40'
                               }`}
                             >
-                              <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-[10px] font-bold font-mono px-1.5 py-0.2 rounded bg-slate-900 text-white">
-                                    {cell.cargo.secuencia}
+                              {isEpa && (
+                                <div className="flex items-center justify-between gap-1 mb-1.5">
+                                  <span
+                                    title="Espacio Pedagógico Articulado (dupla docente)"
+                                    className="text-[9px] font-black tracking-wide uppercase px-1.5 py-0.5 rounded bg-indigo-600 text-white"
+                                  >
+                                    EPA
                                   </span>
-                                  {cell.isArt && (
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-100 text-purple-800">
-                                      Articulación
-                                    </span>
-                                  )}
+                                  <span className="text-[9px] font-semibold text-indigo-700">
+                                    Dupla
+                                  </span>
                                 </div>
-                                <div className="font-bold text-slate-900 leading-snug line-clamp-2">
-                                  {cell.cargo.descripcion}
-                                </div>
-                                {doc && (
-                                  <div className="text-[10px] text-slate-500 truncate">
-                                    {doc.nombre}
-                                  </div>
-                                )}
-                                <button
-                                  onClick={() => handleOpenEdit(cell.cargo)}
-                                  className="text-[10px] font-bold text-blue-600 hover:text-blue-800 block pt-0.5"
-                                >
-                                  Editar horario
-                                </button>
+                              )}
+                              <div className={isEpa ? 'grid grid-cols-2 gap-1.5' : ''}>
+                                {cellEntries.map((entry) => {
+                                  const doc = docentesMap.get(entry.cargo.id);
+                                  return (
+                                    <div
+                                      key={entry.cargo.id}
+                                      className="p-2 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1 min-w-0 flex flex-col justify-between"
+                                    >
+                                      <div className="space-y-1">
+                                        <div className="flex items-center justify-between gap-1">
+                                          <span className="text-[10px] font-bold font-mono px-1.5 py-0.2 rounded bg-slate-900 text-white">
+                                            {entry.cargo.secuencia}
+                                          </span>
+                                        </div>
+                                        <div className="font-bold text-slate-900 leading-snug text-[11px] line-clamp-2">
+                                          {entry.cargo.descripcion}
+                                        </div>
+                                        {doc && (
+                                          <div className="text-[10px] text-slate-500 truncate" title={doc.nombre}>
+                                            {doc.nombre}
+                                          </div>
+                                        )}
+                                      </div>
+                                      <button
+                                        onClick={() => handleOpenEdit(entry.cargo)}
+                                        className="text-[10px] font-bold text-blue-600 hover:text-blue-800 block pt-0.5 text-left"
+                                      >
+                                        Editar horario
+                                      </button>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </td>
                           );
