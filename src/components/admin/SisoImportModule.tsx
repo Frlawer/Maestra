@@ -19,7 +19,9 @@ import {
   FileCheck,
   Sparkles,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 import { SisoLicense, SisoImportHistory } from '../../types';
 import { dataService, formatDMY, formatDateTimeDMY, parseCSVLine, normalizeSisoDate } from '../../services/dataService';
@@ -54,9 +56,10 @@ export const SisoImportModule: React.FC = () => {
     errors: string[];
   } | null>(null);
 
-  // Table search & filter & pagination
+  // Table search & filter & sort & pagination
   const [searchQuery, setSearchQuery] = useState('');
   const [justificaFilter, setJustificaFilter] = useState('TODOS');
+  const [idSortOrder, setIdSortOrder] = useState<'desc' | 'asc'>('desc');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
 
@@ -216,25 +219,35 @@ export const SisoImportModule: React.FC = () => {
     setPreviewRows([]);
   };
 
-  // Filter SISO Licenses
-  const filteredSisoLicenses = sisoLicenses.filter((lic) => {
-    if (justificaFilter !== 'TODOS') {
-      if (justificaFilter === 'JUSTIFICADO' && !lic.justifica.toUpperCase().includes('JUSTIFICADO')) return false;
-      if (justificaFilter === 'SIN AUDITAR' && !lic.justifica.toUpperCase().includes('SIN AUDITAR')) return false;
-    }
+  // Filter & Sort SISO Licenses by ID SISO
+  const filteredSisoLicenses = sisoLicenses
+    .filter((lic) => {
+      if (justificaFilter !== 'TODOS') {
+        if (justificaFilter === 'JUSTIFICADO' && !lic.justifica.toUpperCase().includes('JUSTIFICADO')) return false;
+        if (justificaFilter === 'SIN AUDITAR' && !lic.justifica.toUpperCase().includes('SIN AUDITAR')) return false;
+      }
 
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return (
-      lic.nombre.toLowerCase().includes(q) ||
-      lic.nroEmpleado.toLowerCase().includes(q) ||
-      lic.dni.includes(q) ||
-      lic.id.toLowerCase().includes(q) ||
-      lic.tipo.toLowerCase().includes(q) ||
-      lic.codLicencia.toLowerCase().includes(q) ||
-      lic.justifica.toLowerCase().includes(q)
-    );
-  });
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase().trim();
+      return (
+        lic.nombre.toLowerCase().includes(q) ||
+        lic.nroEmpleado.toLowerCase().includes(q) ||
+        lic.dni.includes(q) ||
+        lic.id.toLowerCase().includes(q) ||
+        lic.tipo.toLowerCase().includes(q) ||
+        lic.codLicencia.toLowerCase().includes(q) ||
+        lic.justifica.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const nA = Number(a.id);
+      const nB = Number(b.id);
+      if (Number.isFinite(nA) && Number.isFinite(nB)) {
+        return idSortOrder === 'desc' ? nB - nA : nA - nB;
+      }
+      const cmp = String(a.id || '').localeCompare(String(b.id || ''), 'es', { numeric: true });
+      return idSortOrder === 'desc' ? -cmp : cmp;
+    });
 
   const totalPages = Math.ceil(filteredSisoLicenses.length / pageSize) || 1;
   const safePage = Math.min(Math.max(currentPage, 1), totalPages);
@@ -572,7 +585,24 @@ export const SisoImportModule: React.FC = () => {
           <table className="w-full text-left text-xs border-collapse min-w-[880px]">
             <thead>
               <tr className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
-                <th className="py-2.5 px-3">ID SISO</th>
+                <th className="py-2.5 px-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIdSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+                      setCurrentPage(1);
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-emerald-700 transition-colors cursor-pointer uppercase"
+                    title={idSortOrder === 'desc' ? 'Ordenado por ID SISO descendente (click para ascendente)' : 'Ordenado por ID SISO ascendente (click para descendente)'}
+                  >
+                    <span>ID SISO</span>
+                    {idSortOrder === 'desc' ? (
+                      <ArrowDown className="w-3 h-3 text-emerald-700" />
+                    ) : (
+                      <ArrowUp className="w-3 h-3 text-emerald-700" />
+                    )}
+                  </button>
+                </th>
                 <th className="py-2.5 px-3">AGENTE (NOMBRE Y APELLIDO)</th>
                 <th className="py-2.5 px-3">LEGAJO / DNI</th>
                 <th className="py-2.5 px-3">CÓDIGO / TIPO LICENCIA</th>
