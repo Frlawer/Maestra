@@ -373,6 +373,15 @@ export const HorariosModule: React.FC = () => {
     return (h || 0) * 60 + (m || 0);
   };
 
+  // Helper: identify Educación Física cargos (se dictan en horarios especiales / contraturno)
+  const isEducacionFisica = (c: Cargo): boolean => {
+    const desc = (c.descripcion || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase();
+    return desc.includes('EDUCACION FISICA');
+  };
+
   // Timetable grid data calculation (solo horarios regulares de clase; articulación no se muestra en la parrilla)
   const gridData = useMemo(() => {
     // Cargos matching selected curso and division
@@ -381,6 +390,9 @@ export const HorariosModule: React.FC = () => {
       const matchDiv = c.seccion === gridDivision || c.seccion_raw === gridDivision.replace('Div. ', '');
       return matchCurso && matchDiv;
     });
+
+    const efCargos = matchingCargos.filter(isEducacionFisica);
+    const regularCargos = matchingCargos.filter((c) => !isEducacionFisica(c));
 
     const isTarde = gridTurno === 'Tarde';
     const isVesper = gridTurno === 'Vespertino';
@@ -399,7 +411,7 @@ export const HorariosModule: React.FC = () => {
         const entries: Array<{ cargo: Cargo; horario: Horario }> = [];
         const seenCargoIds = new Set<string>();
 
-        for (const c of matchingCargos) {
+        for (const c of regularCargos) {
           if (!c.horarios || c.horarios.length === 0) continue;
           const hMatch = c.horarios.find((h) => {
             if (h.articulacion || h.dia !== dia) return false;
@@ -417,7 +429,21 @@ export const HorariosModule: React.FC = () => {
       matrix.push(row);
     });
 
-    return { timeSlots, dias, matrix, matchingCargos };
+    // Dedicated row at bottom for Educación Física (contraturno / fuera de módulos normales)
+    const efRow: Array<Array<{ cargo: Cargo; horario: Horario }>> = dias.map((dia) => {
+      const entries: Array<{ cargo: Cargo; horario: Horario }> = [];
+      for (const c of efCargos) {
+        if (!c.horarios || c.horarios.length === 0) continue;
+        for (const h of c.horarios) {
+          if (!h.articulacion && h.dia === dia) {
+            entries.push({ cargo: c, horario: h });
+          }
+        }
+      }
+      return entries.sort((a, b) => timeToMinutes(a.horario.horaIngreso) - timeToMinutes(b.horario.horaIngreso));
+    });
+
+    return { timeSlots, dias, matrix, matchingCargos, efCargos, efRow };
   }, [cargos, gridCurso, gridDivision, gridTurno]);
 
   return (
@@ -1029,6 +1055,83 @@ export const HorariosModule: React.FC = () => {
                       })}
                     </tr>
                   ))}
+                  {/* Fila final dedicada para Educación Física (contraturno / fuera de módulos) */}
+                  <tr className="bg-emerald-50/30 hover:bg-emerald-50/50 border-t-2 border-slate-400">
+                    <td className="py-3.5 px-4 bg-emerald-50/70 border-r border-slate-400 font-mono text-slate-700 font-bold">
+                      <div className="text-[11px] text-emerald-950 leading-tight font-sans font-extrabold">
+                        Educación Física
+                      </div>
+                      <div className="text-[10px] text-emerald-700 mt-0.5 font-sans font-semibold">
+                        Contraturno / Horario especial
+                      </div>
+                    </td>
+                    {gridData.dias.map((dia, diaIdx) => {
+                      const efEntries = gridData.efRow[diaIdx];
+                      if (efEntries && efEntries.length > 0) {
+                        return (
+                          <td
+                            key={`ef-${dia}`}
+                            className="p-1.5 border-r border-slate-400 last:border-r-0 align-top bg-emerald-50/50"
+                          >
+                            <div className="space-y-1.5">
+                              {efEntries.map((entry, idx) => {
+                                const doc = docentesMap.get(entry.cargo.id);
+                                const isContraturno = entry.cargo.turno !== gridTurno;
+                                return (
+                                  <div
+                                    key={`${entry.cargo.id}-${entry.horario.id || idx}`}
+                                    className="p-2 rounded-xl bg-white border border-emerald-200 shadow-2xs space-y-1"
+                                  >
+                                    <div className="flex items-center justify-between gap-1 flex-wrap">
+                                      <span className="text-[10px] font-bold font-mono px-1.5 py-0.2 rounded bg-slate-900 text-white">
+                                        {entry.cargo.secuencia}
+                                      </span>
+                                      <span className="text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                        {entry.horario.horaIngreso} - {entry.horario.horaSalida}
+                                      </span>
+                                    </div>
+                                    <div className="font-bold text-slate-900 leading-snug text-[11px]">
+                                      {entry.cargo.descripcion}
+                                    </div>
+                                    <div className="text-[10px] font-semibold text-emerald-700">
+                                      {isContraturno ? `Contraturno (${entry.cargo.turno})` : `Turno ${entry.cargo.turno}`}
+                                    </div>
+                                    {doc && (
+                                      <div className="text-[10px] text-slate-500 truncate" title={doc.nombre}>
+                                        {doc.nombre}
+                                      </div>
+                                    )}
+                                    <button
+                                      onClick={() => handleOpenEdit(entry.cargo)}
+                                      className="text-[8px] font-bold text-blue-600 hover:text-blue-800 block pt-0.5 text-left"
+                                    >
+                                      Editar
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        );
+                      }
+                      return (
+                        <td
+                          key={`ef-${dia}`}
+                          className="p-3 border-r border-slate-400 last:border-r-0 text-center text-slate-300 italic"
+                        >
+                          <span className="text-[11px] text-slate-300 block mb-1">Sin clase</span>
+                          {gridData.efCargos.length > 0 && (
+                            <button
+                              onClick={() => handleOpenEdit(gridData.efCargos[0])}
+                              className="text-[10px] text-emerald-700 hover:text-emerald-900 font-semibold inline-flex items-center gap-0.5"
+                            >
+                              <Plus className="w-3 h-3" /> Asignar
+                            </button>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
                 </tbody>
               </table>
             </div>
