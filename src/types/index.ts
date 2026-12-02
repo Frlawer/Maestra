@@ -60,11 +60,13 @@ export interface Cargo {
   created_at?: string;
 }
 
+export type SituacionRevista = 'Titular' | 'Interino' | 'Suplente' | 'Permanente' | 'Temporario';
+
 export interface PuestoAgenteAsignado {
   agenteId: string;
   orden: number; // 1, 2, 3...
   fechaAsignacion: string;
-  situacionRevista?: 'Titular' | 'Interino' | 'Suplente';
+  situacionRevista?: SituacionRevista;
   observacion?: string;
   notaEspecial?: string; // ej. "ASAMBLEA", "SP", "CESAR DE PLANTA"
 }
@@ -97,7 +99,7 @@ export interface AssignedPost {
   id: string;
   cargo: string;
   curso: string;
-  situacionRevista: 'Titular' | 'Interino' | 'Suplente';
+  situacionRevista: SituacionRevista;
   assigned: boolean;
   materia?: string;
 }

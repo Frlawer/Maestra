@@ -7,10 +7,9 @@ import {
   Clock, 
   Calendar, 
   Layers, 
-  Copy, 
-  Check, 
   X, 
   AlertCircle, 
+  AlertTriangle,
   ChevronRight, 
   Info,
   UserPlus,
@@ -22,8 +21,91 @@ import {
   GripVertical,
   RefreshCw
 } from 'lucide-react';
-import { Cargo, Puesto, Agent, Horario, DiaSemana } from '../../types';
+import { Cargo, Puesto, Agent, Horario, DiaSemana, SituacionRevista } from '../../types';
 import { dataService, formatDMY } from '../../services/dataService';
+import { AgentProfileModal } from './AgentProfileModal';
+
+const formatAgentName = (name?: string): string => {
+  if (!name) return '';
+  return name
+    .toLowerCase()
+    .replace(/(^|[\s,.\-'])(\p{L})/gu, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+};
+
+const SITUACION_REVISTA_OPTIONS: SituacionRevista[] = [
+  'Titular',
+  'Interino',
+  'Suplente',
+  'Permanente',
+  'Temporario',
+];
+
+const normalizeSituacionRevista = (sit?: string, fallback: SituacionRevista = 'Titular'): SituacionRevista => {
+  if (!sit) return fallback;
+  const s = sit.trim().toLowerCase();
+  if (s === 'titular' || s === 't') return 'Titular';
+  if (s === 'interino' || s === 'i') return 'Interino';
+  if (s === 'suplente' || s === 's') return 'Suplente';
+  if (s === 'permanente' || s === 'p') return 'Permanente';
+  if (s === 'temporario' || s === 'm') return 'Temporario';
+  return fallback;
+};
+
+const getSituacionRevistaCode = (sit?: string): string => {
+  const s = (sit || '').trim().toLowerCase();
+  if (s === 'titular' || s === 't') return '(T)';
+  if (s === 'interino' || s === 'i') return '(I)';
+  if (s === 'suplente' || s === 's') return '(S)';
+  if (s === 'permanente' || s === 'p') return '(P)';
+  if (s === 'temporario' || s === 'm') return '(M)';
+  return s ? `(${s.charAt(0).toUpperCase()})` : '(T)';
+};
+
+const getAgentStatusDisplay = (
+  activeLic?: {
+    source: 'Solicitud' | 'SISO';
+    licenseType: string;
+    dateFrom: string;
+    dateTo: string;
+    status: string;
+  } | null
+) => {
+  if (!activeLic) {
+    return {
+      dotClass: 'bg-emerald-500',
+      chipClass: 'bg-slate-50 border-slate-200 text-slate-800',
+      strikeName: false,
+      tooltip: 'Activo',
+    };
+  }
+
+  const period = `${formatDMY(activeLic.dateFrom)} al ${formatDMY(activeLic.dateTo)}`;
+
+  if (activeLic.source === 'SISO') {
+    return {
+      dotClass: 'bg-rose-600',
+      chipClass: 'bg-rose-50 border-rose-200 text-rose-900',
+      strikeName: true,
+      tooltip: `Licencia SISO (${activeLic.status}): ${activeLic.licenseType} (${period})`,
+    };
+  }
+
+  if (activeLic.status === 'Pendiente') {
+    return {
+      dotClass: 'bg-sky-500',
+      chipClass: 'bg-sky-50 border-sky-200 text-sky-900',
+      strikeName: false,
+      tooltip: `Licencia por solicitud (Pendiente): ${activeLic.licenseType} (${period})`,
+    };
+  }
+
+  return {
+    dotClass: 'bg-amber-500',
+    chipClass: 'bg-amber-50 border-amber-200 text-amber-900',
+    strikeName: true,
+    tooltip: `Licencia por solicitud (${activeLic.status}): ${activeLic.licenseType} (${period})`,
+  };
+};
 
 export const CargosPuestosModule: React.FC = () => {
   const [cargos, setCargos] = useState<Cargo[]>(() => dataService.getCargos());
@@ -51,19 +133,37 @@ export const CargosPuestosModule: React.FC = () => {
   const [assigningPuesto, setAssigningPuesto] = useState<Puesto | null>(null);
   const [assignAgentId, setAssignAgentId] = useState('');
   const [assignAgentSearch, setAssignAgentSearch] = useState('');
-  const [assignSituacion, setAssignSituacion] = useState<'Titular' | 'Interino' | 'Suplente'>('Titular');
+  const [assignSituacion, setAssignSituacion] = useState<SituacionRevista>('Titular');
   const [assignError, setAssignError] = useState<string | null>(null);
   const [isAssigning, setIsAssigning] = useState(false);
   const [isSavingCargo, setIsSavingCargo] = useState(false);
   const [cargoFormError, setCargoFormError] = useState<string | null>(null);
 
-  // Tooltip & Copy state (Section 14: Hover tooltip with Email + copy to clipboard)
-  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
-  const [hoveredAgentInfo, setHoveredAgentInfo] = useState<{
-    agent: Agent;
-    x: number;
-    y: number;
+  // Agent Profile Modal state
+  const [viewingAgent, setViewingAgent] = useState<Agent | null>(null);
+
+  // Edit assignment modal state
+  const [editingAssignment, setEditingAssignment] = useState<{
+    puesto: Puesto;
+    cargo: Cargo;
+    originalAgentId: string;
+    orden: number;
   } | null>(null);
+  const [editAssignAgentId, setEditAssignAgentId] = useState('');
+  const [editAssignAgentSearch, setEditAssignAgentSearch] = useState('');
+  const [editAssignSituacion, setEditAssignSituacion] = useState<SituacionRevista>('Titular');
+  const [editAssignError, setEditAssignError] = useState<string | null>(null);
+  const [isUpdatingAssignment, setIsUpdatingAssignment] = useState(false);
+
+  // Delete assignment confirmation modal state
+  const [removingAssignment, setRemovingAssignment] = useState<{
+    puesto: Puesto;
+    cargo: Cargo;
+    agent: Agent;
+    situacionRevista: SituacionRevista;
+  } | null>(null);
+  const [removeAssignError, setRemoveAssignError] = useState<string | null>(null);
+  const [isRemovingAssignment, setIsRemovingAssignment] = useState(false);
 
   // Cargo Form fields
   const [cargoForm, setCargoForm] = useState<{
@@ -108,14 +208,6 @@ export const CargosPuestosModule: React.FC = () => {
     return unsub;
   }, []);
 
-  const handleCopyEmail = (email: string) => {
-    navigator.clipboard.writeText(email);
-    setCopiedEmail(email);
-    setTimeout(() => {
-      setCopiedEmail(null);
-    }, 2000);
-  };
-
   // Open Assign Agent to Post Modal
   const handleOpenAssign = async (e: React.MouseEvent, cargo: Cargo, existingPuesto?: Puesto) => {
     e.stopPropagation();
@@ -156,6 +248,26 @@ export const CargosPuestosModule: React.FC = () => {
     }).slice(0, 30);
   }, [agents, assignAgentSearch]);
 
+  const selectedEditAssignAgent = useMemo(
+    () => agents.find((a) => a.id === editAssignAgentId),
+    [agents, editAssignAgentId]
+  );
+
+  const filteredAgentsToEdit = useMemo(() => {
+    const activeAgents = agents.filter((a) => a.activo);
+    if (!editAssignAgentSearch.trim()) {
+      return activeAgents.slice(0, 15);
+    }
+    const q = editAssignAgentSearch.toLowerCase().trim();
+    return activeAgents.filter((a) => {
+      const fullName = (a.fullName || `${a.apellidos} ${a.nombres}`).toLowerCase();
+      const legajo = String(a.legajo || a.employeeNumber || '').toLowerCase();
+      const dni = String(a.dni || '').toLowerCase();
+      const email = (a.email || '').toLowerCase();
+      return fullName.includes(q) || legajo.includes(q) || dni.includes(q) || email.includes(q);
+    }).slice(0, 30);
+  }, [agents, editAssignAgentSearch]);
+
   const handleConfirmAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assigningPuesto || !assignAgentId) {
@@ -176,14 +288,85 @@ export const CargosPuestosModule: React.FC = () => {
     }
   };
 
-  const handleRemoveAgent = async (puestoId: string, agenteId: string) => {
-    if (window.confirm('¿Desea desasignar este agente del puesto?')) {
-      try {
-        await dataService.removeAgentFromPuesto(puestoId, agenteId);
-        refreshData();
-      } catch (err: any) {
-        alert(err.message || 'Error al desasignar agente en Supabase.');
-      }
+  const handleOpenEditAssignment = (
+    e: React.MouseEvent,
+    puesto: Puesto,
+    cargo: Cargo,
+    asig: { agenteId: string; orden: number; situacionRevista?: string },
+    idx: number
+  ) => {
+    e.stopPropagation();
+    const fallbackSit: SituacionRevista = idx === 0 ? 'Titular' : 'Suplente';
+    setEditingAssignment({
+      puesto,
+      cargo,
+      originalAgentId: asig.agenteId,
+      orden: asig.orden,
+    });
+    setEditAssignAgentId(asig.agenteId);
+    setEditAssignAgentSearch('');
+    setEditAssignSituacion(normalizeSituacionRevista(asig.situacionRevista, fallbackSit));
+    setEditAssignError(null);
+  };
+
+  const handleConfirmEditAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAssignment || !editAssignAgentId) {
+      setEditAssignError('Por favor seleccione un agente.');
+      return;
+    }
+
+    setIsUpdatingAssignment(true);
+    setEditAssignError(null);
+    try {
+      await dataService.updatePuestoAssignment(
+        editingAssignment.puesto.id,
+        editingAssignment.originalAgentId,
+        editAssignAgentId,
+        editAssignSituacion,
+        editingAssignment.orden
+      );
+      setEditingAssignment(null);
+      refreshData();
+    } catch (err: any) {
+      setEditAssignError(err.message || 'Error al actualizar la asignación en Supabase.');
+    } finally {
+      setIsUpdatingAssignment(false);
+    }
+  };
+
+  const handleRequestRemoveAgent = (
+    e: React.MouseEvent,
+    puesto: Puesto,
+    cargo: Cargo,
+    agent: Agent,
+    situacionRevista: SituacionRevista
+  ) => {
+    e.stopPropagation();
+    setRemoveAssignError(null);
+    setRemovingAssignment({
+      puesto,
+      cargo,
+      agent,
+      situacionRevista,
+    });
+  };
+
+  const handleConfirmRemoveAgent = async () => {
+    if (!removingAssignment) return;
+    setIsRemovingAssignment(true);
+    setRemoveAssignError(null);
+    try {
+      await dataService.removeAgentFromPuesto(
+        removingAssignment.puesto.id,
+        removingAssignment.agent.id
+      );
+      setRemovingAssignment(null);
+      refreshData();
+    } catch (err: any) {
+      setRemoveAssignError(err.message || 'Error al desasignar agente en Supabase.');
+    } finally {
+      setIsRemovingAssignment(false);
     }
   };
 
@@ -507,11 +690,8 @@ export const CargosPuestosModule: React.FC = () => {
                   return (
                     <tr
                       key={cargo.id}
-                      draggable
-                      onDragStart={(e) => handleDragStart(e, cargo.id)}
                       onDragOver={(e) => handleDragOver(e, cargo.id)}
                       onDrop={(e) => handleDrop(e, cargo.id)}
-                      onDragEnd={handleDragEnd}
                       onClick={() => setSelectedCargoDetail(cargo)}
                       className={`transition-all cursor-pointer group ${
                         dragOverCargoId === cargo.id
@@ -523,6 +703,9 @@ export const CargosPuestosModule: React.FC = () => {
                     >
                       {/* Column 1: Order only (6 dots drag handle) */}
                       <td
+                        draggable
+                        onDragStart={(e) => handleDragStart(e, cargo.id)}
+                        onDragEnd={handleDragEnd}
                         className="py-2 px-2.5 align-middle text-center w-9 shrink-0 select-none"
                         onClick={(e) => e.stopPropagation()}
                       >
@@ -572,12 +755,26 @@ export const CargosPuestosModule: React.FC = () => {
                               const noteText = asig.notaEspecial || asig.observacion || '';
 
                               // Check if agent has active license (Solicitudes o SISO)
-                              const activeLic = ag ? (
-                                (ag.employeeNumber && activeLicensesMap.get(ag.employeeNumber.trim().toLowerCase())) ||
-                                (ag.legajo && activeLicensesMap.get(String(ag.legajo).trim().toLowerCase())) ||
-                                (ag.dni && activeLicensesMap.get(ag.dni.replace(/\D/g, ''))) ||
-                                (ag.id && activeLicensesMap.get(ag.id))
-                              ) : null;
+                              const activeLic = ag
+                                ? (ag.employeeNumber
+                                    ? activeLicensesMap.get(ag.employeeNumber.trim().toLowerCase())
+                                    : undefined) ||
+                                  (ag.legajo
+                                    ? activeLicensesMap.get(String(ag.legajo).trim().toLowerCase())
+                                    : undefined) ||
+                                  (ag.dni
+                                    ? activeLicensesMap.get(ag.dni.replace(/\D/g, ''))
+                                    : undefined) ||
+                                  (ag.id ? activeLicensesMap.get(ag.id) : undefined) ||
+                                  null
+                                : null;
+
+                              const sitLabel = normalizeSituacionRevista(
+                                asig.situacionRevista,
+                                idx === 0 ? 'Titular' : 'Suplente'
+                              );
+                              const sitCode = getSituacionRevistaCode(sitLabel);
+                              const statusDisplay = getAgentStatusDisplay(activeLic);
 
                               return (
                                 <React.Fragment key={`asig-${cargo.id}-${asig.agenteId || idx}-${idx}`}>
@@ -587,59 +784,72 @@ export const CargosPuestosModule: React.FC = () => {
 
                                   {ag ? (
                                     <div
-                                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border transition-all ${
-                                        activeLic
-                                          ? 'bg-rose-50 border-rose-200 text-rose-900'
-                                          : 'bg-slate-50 border-slate-200 text-slate-800'
-                                      }`}
-                                      onMouseEnter={(e) => {
-                                        const rect = e.currentTarget.getBoundingClientRect();
-                                        setHoveredAgentInfo({
-                                          agent: ag,
-                                          x: rect.left,
-                                          y: rect.top,
-                                        });
-                                      }}
-                                      onMouseLeave={() => setHoveredAgentInfo(null)}
+                                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border transition-all ${statusDisplay.chipClass}`}
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      {/* Agent Name & Legajo */}
-                                      <span className="font-mono text-[10px] text-slate-500 font-semibold">
+                                      {/* Selectable Legajo */}
+                                      <span
+                                        className="font-mono text-[10px] text-slate-500 font-semibold select-text cursor-text"
+                                        title="Legajo (seleccionable para copiar)"
+                                        onMouseDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
                                         {ag.employeeNumber}
                                       </span>
-                                      <span className={`font-semibold ${activeLic ? 'line-through text-slate-500' : 'text-slate-900'}`}>
-                                        {ag.fullName}
-                                      </span>
-                                      <span className="text-[10px] text-slate-400">
-                                        ({asig.situacionRevista || (idx === 0 ? 'Titular' : 'Suplente')})
-                                      </span>
 
-                                      {/* License indicator if active */}
-                                      {activeLic ? (
-                                        <span
-                                          className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 border border-rose-300"
-                                          title={`${activeLic.source === 'SISO' ? `Licencia SISO (${activeLic.status})` : `Licencia (${activeLic.status})`}: ${activeLic.licenseType} (${formatDMY(activeLic.dateFrom)} al ${formatDMY(activeLic.dateTo)})`}
-                                        >
-                                          🔴 Licencia{activeLic.source === 'SISO' ? ' SISO' : ''} (hasta {formatDMY(activeLic.dateTo)})
-                                        </span>
-                                      ) : (
-                                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1 rounded border border-emerald-200">
-                                          🟢 Activo
-                                        </span>
-                                      )}
-
-                                      {/* Quick remove button */}
+                                      {/* Clickable Title-Case Agent Name -> Opens Full Agent Profile Modal */}
                                       <button
                                         type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          if (puesto) handleRemoveAgent(puesto.id, ag.id);
+                                          setViewingAgent(ag);
                                         }}
-                                        className="text-slate-400 hover:text-red-600 p-0.5 transition-colors ml-0.5"
-                                        title="Desasignar del puesto"
+                                        className={`font-semibold text-left hover:underline hover:text-blue-700 transition-colors cursor-pointer ${
+                                          statusDisplay.strikeName ? 'line-through text-slate-500' : 'text-slate-900'
+                                        }`}
+                                        title="Ver ficha y horarios del agente"
                                       >
-                                        ✕
+                                        {formatAgentName(ag.fullName)}
                                       </button>
+
+                                      {/* Situación de revista shorthand: (T), (I), (S), (P), (M) */}
+                                      <span
+                                        className="text-[10px] font-bold text-slate-500"
+                                        title={sitLabel}
+                                      >
+                                        {sitCode}
+                                      </span>
+
+                                      {/* Color-only Status Dot with Tooltip */}
+                                      <span
+                                        className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 cursor-help ${statusDisplay.dotClass}`}
+                                        title={statusDisplay.tooltip}
+                                        aria-label={statusDisplay.tooltip}
+                                      />
+
+                                      {/* Edit agent or situación de revista button */}
+                                      {puesto && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleOpenEditAssignment(e, puesto, cargo, asig, idx)}
+                                          className="text-slate-400 hover:text-blue-600 p-0.5 rounded transition-colors cursor-pointer"
+                                          title="Editar agente o situación de revista"
+                                        >
+                                          <Edit3 className="w-3 h-3" />
+                                        </button>
+                                      )}
+
+                                      {/* Remove agent from post button (with in-app confirmation) */}
+                                      {puesto && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleRequestRemoveAgent(e, puesto, cargo, ag, sitLabel)}
+                                          className="text-slate-400 hover:text-red-600 p-0.5 rounded transition-colors cursor-pointer"
+                                          title="Desasignar del puesto"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
                                     </div>
                                   ) : isSpecialNote ? (
                                     <span
@@ -734,50 +944,14 @@ export const CargosPuestosModule: React.FC = () => {
         )}
       </div>
 
-      {/* FLOATING HOVER TOOLTIP FOR AGENT EMAIL (Section 14) */}
-      {hoveredAgentInfo && (
-        <div
-          className="fixed z-50 pointer-events-auto bg-slate-900 text-white rounded-xl shadow-xl p-3 text-xs space-y-1.5 animate-fade-in border border-slate-700"
-          style={{
-            top: Math.max(10, hoveredAgentInfo.y - 75),
-            left: Math.max(10, hoveredAgentInfo.x - 20),
-          }}
-          onMouseEnter={() => {}}
-          onMouseLeave={() => setHoveredAgentInfo(null)}
-        >
-          <div className="font-bold text-slate-200 flex items-center justify-between gap-3">
-            <span>{hoveredAgentInfo.agent.fullName}</span>
-            <span className="font-mono text-[10px] text-blue-400">Leg: {hoveredAgentInfo.agent.employeeNumber}</span>
-          </div>
-          <div className="flex items-center justify-between gap-3 bg-slate-800/90 px-2.5 py-1.5 rounded-lg border border-slate-700">
-            <span className="font-mono text-[11px] text-slate-300">
-              {hoveredAgentInfo.agent.email || 'Sin email registrado'}
-            </span>
-            {hoveredAgentInfo.agent.email && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleCopyEmail(hoveredAgentInfo.agent.email);
-                }}
-                className="p-1 hover:bg-slate-700 rounded text-slate-300 hover:text-white transition-colors flex items-center gap-1"
-                title="Copiar al portapapeles"
-              >
-                {copiedEmail === hoveredAgentInfo.agent.email ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-[10px] text-emerald-400 font-bold">Copiado</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span className="text-[10px]">Copiar</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-        </div>
+      {/* MODAL DE PERFIL COMPLETO DE AGENTE */}
+      {viewingAgent && (
+        <AgentProfileModal
+          agent={viewingAgent}
+          cargos={cargos}
+          puestos={puestos}
+          onClose={() => setViewingAgent(null)}
+        />
       )}
 
       {/* ASSIGN AGENT MODAL (Section 6 & 14) - Dynamic Combobox Selector */}
@@ -837,7 +1011,7 @@ export const CargosPuestosModule: React.FC = () => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-slate-900 text-sm truncate">
-                            {selectedAssignAgent.fullName}
+                            {formatAgentName(selectedAssignAgent.fullName)}
                           </span>
                           <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
                             Activo
@@ -916,7 +1090,7 @@ export const CargosPuestosModule: React.FC = () => {
                           >
                             <div className="min-w-0">
                               <div className="font-bold text-xs text-slate-900 group-hover:text-blue-700 truncate">
-                                {ag.fullName}
+                                {formatAgentName(ag.fullName)}
                               </div>
                               <div className="text-[11px] text-slate-500 font-mono flex items-center gap-2 mt-0.5">
                                 <span>Leg. {ag.employeeNumber || ag.legajo}</span>
@@ -941,12 +1115,14 @@ export const CargosPuestosModule: React.FC = () => {
                 </label>
                 <select
                   value={assignSituacion}
-                  onChange={(e) => setAssignSituacion(e.target.value as any)}
+                  onChange={(e) => setAssignSituacion(e.target.value as SituacionRevista)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-100 font-medium"
                 >
-                  <option value="Titular">Titular</option>
-                  <option value="Interino">Interino</option>
-                  <option value="Suplente">Suplente</option>
+                  {SITUACION_REVISTA_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt} {getSituacionRevistaCode(opt)}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -967,6 +1143,249 @@ export const CargosPuestosModule: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT ASSIGNMENT MODAL (Cambiar agente actual o situación de revista) */}
+      {editingAssignment && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
+          onClick={() => !isUpdatingAssignment && setEditingAssignment(null)}
+        >
+          <div
+            className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2 text-slate-900">
+                  <Edit3 className="w-5 h-5 text-blue-600" />
+                  <h3 className="font-bold text-base">Editar Asignación del Cargo</h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span className="px-1.5 py-0.2 rounded font-mono font-bold text-[10px] bg-slate-900 text-white">
+                    SEC. {editingAssignment.cargo.secuencia}
+                  </span>
+                  <span className="text-xs font-bold text-slate-700">
+                    {editingAssignment.cargo.descripcion}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    ({editingAssignment.cargo.curso} {editingAssignment.cargo.seccion} • Turno {editingAssignment.cargo.turno})
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isUpdatingAssignment}
+                onClick={() => setEditingAssignment(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {editAssignError && (
+              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
+                <span>{editAssignError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmEditAssignment} className="space-y-4 text-xs sm:text-sm">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  Agente Asignado <span className="text-red-500">*</span>
+                </label>
+
+                {selectedEditAssignAgent ? (
+                  <div className="p-3 bg-blue-50/80 border-2 border-blue-200 rounded-xl flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-blue-600 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
+                        {formatAgentName(selectedEditAssignAgent.apellidos || selectedEditAssignAgent.fullName).charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 text-sm truncate">
+                          {formatAgentName(selectedEditAssignAgent.fullName)}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600 font-mono mt-0.5">
+                          <span>Legajo: <strong className="text-slate-800">{selectedEditAssignAgent.employeeNumber || selectedEditAssignAgent.legajo}</strong></span>
+                          <span>•</span>
+                          <span>DNI: <strong className="text-slate-800">{selectedEditAssignAgent.dni}</strong></span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditAssignAgentId('');
+                        setEditAssignAgentSearch('');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors shrink-0 flex items-center gap-1 shadow-2xs"
+                      title="Cambiar agente seleccionado"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cambiar</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editAssignAgentSearch}
+                        onChange={(e) => setEditAssignAgentSearch(e.target.value)}
+                        placeholder="Escriba apellido, nombre, DNI o legajo..."
+                        className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                      />
+                      {editAssignAgentSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setEditAssignAgentSearch('')}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-52 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white shadow-2xs">
+                      {filteredAgentsToEdit.length === 0 ? (
+                        <div className="p-4 text-center text-slate-400 text-xs">
+                          No se encontraron agentes que coincidan con "{editAssignAgentSearch}".
+                        </div>
+                      ) : (
+                        filteredAgentsToEdit.map((ag) => (
+                          <button
+                            key={ag.id}
+                            type="button"
+                            onClick={() => {
+                              setEditAssignAgentId(ag.id);
+                              setEditAssignError(null);
+                            }}
+                            className="w-full px-3 py-2.5 text-left hover:bg-blue-50/70 transition-colors flex items-center justify-between gap-2 group cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-xs text-slate-900 group-hover:text-blue-700 truncate">
+                                {formatAgentName(ag.fullName)}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono flex items-center gap-2 mt-0.5">
+                                <span>Leg. {ag.employeeNumber || ag.legajo}</span>
+                                <span>•</span>
+                                <span>DNI {ag.dni}</span>
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-bold text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 flex items-center gap-0.5">
+                              Seleccionar →
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Situación de Revista
+                </label>
+                <select
+                  value={editAssignSituacion}
+                  onChange={(e) => setEditAssignSituacion(e.target.value as SituacionRevista)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-100 font-medium"
+                >
+                  {SITUACION_REVISTA_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt} {getSituacionRevistaCode(opt)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={isUpdatingAssignment}
+                  onClick={() => setEditingAssignment(null)}
+                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={!editAssignAgentId || isUpdatingAssignment}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold shadow-md transition-all cursor-pointer"
+                >
+                  {isUpdatingAssignment ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRM REMOVE AGENT MODAL */}
+      {removingAssignment && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
+          onClick={() => !isRemovingAssignment && setRemovingAssignment(null)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-bold text-base text-slate-900">
+                  Desasignar agente del puesto
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                  ¿Está seguro que desea desasignar a{' '}
+                  <strong className="text-slate-900">
+                    {formatAgentName(removingAssignment.agent.fullName)}
+                  </strong>{' '}
+                  (Leg. {removingAssignment.agent.employeeNumber} •{' '}
+                  {removingAssignment.situacionRevista}) de{' '}
+                  <strong className="text-slate-900">
+                    {removingAssignment.cargo.descripcion}
+                  </strong>
+                  ?
+                </p>
+              </div>
+            </div>
+
+            {removeAssignError && (
+              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
+                <span>{removeAssignError}</span>
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isRemovingAssignment}
+                onClick={() => setRemovingAssignment(null)}
+                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-xs sm:text-sm hover:bg-slate-50 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isRemovingAssignment}
+                onClick={handleConfirmRemoveAgent}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm shadow-md transition-colors cursor-pointer"
+              >
+                {isRemovingAssignment ? 'Desasignando...' : 'Desasignar'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1110,14 +1529,26 @@ export const CargosPuestosModule: React.FC = () => {
                               {asig.orden}
                             </span>
                             <div>
-                              <span className="font-bold text-slate-900 block">{ag.fullName}</span>
-                              <span className="text-xs text-slate-500 font-mono">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCargoDetail(null);
+                                  setViewingAgent(ag);
+                                }}
+                                className="font-bold text-slate-900 hover:text-blue-700 hover:underline block text-left cursor-pointer"
+                              >
+                                {formatAgentName(ag.fullName)}
+                              </button>
+                              <span className="text-xs text-slate-500 font-mono select-text">
                                 Legajo: {ag.employeeNumber} • DNI: {ag.dni} • {ag.email}
                               </span>
                             </div>
                           </div>
-                          <span className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700">
-                            {asig.situacionRevista || 'Titular'}
+                          <span
+                            className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700"
+                            title={asig.situacionRevista || 'Titular'}
+                          >
+                            {getSituacionRevistaCode(asig.situacionRevista || 'Titular')}
                           </span>
                         </div>
                       );

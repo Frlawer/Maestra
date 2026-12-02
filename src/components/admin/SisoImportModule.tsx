@@ -620,12 +620,12 @@ export const SisoImportModule: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                paginatedLicenses.map((lic) => {
+                paginatedLicenses.map((lic, idx) => {
                   const isJustificado = lic.justifica.toUpperCase().includes('JUSTIFICADO');
                   const isSinAuditar = lic.justifica.toUpperCase().includes('SIN AUDITAR');
 
                   return (
-                    <tr key={lic.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={`siso-row-${lic.siso_id ?? lic.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-2.5 px-3 font-mono font-bold text-emerald-800">
                         #{lic.id}
                       </td>

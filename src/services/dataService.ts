@@ -15,6 +15,7 @@ import {
   LicenseStatus,
   HistorialEstadoSolicitud,
   PuestoCargo,
+  SituacionRevista,
 } from '../types';
 
 const LEGACY_STORAGE_KEYS = [
@@ -774,39 +775,47 @@ class DataService {
         return;
       }
       if (dbSiso) {
-        this.sisoLicenses = dbSiso.map((s: any): SisoLicense => ({
-          id: s.id,
-          siso_id: s.siso_id,
-          nro_empleado: s.nro_empleado,
-          nroEmpleado: s.nro_empleado || '',
-          dni: s.dni || '',
-          nombre: s.nombre || '',
-          email: s.email || '',
-          tipo: s.tipo || '',
-          carga: s.carga || '',
-          fecha_desde: s.fecha_desde,
-          fecha_hasta: s.fecha_hasta,
-          desde: s.fecha_desde || '',
-          hasta: s.fecha_hasta || '',
-          dias: s.dias || '',
-          justifica: s.justifica || '',
-          cod_licencia: s.cod_licencia ? String(s.cod_licencia) : '',
-          codLicencia: s.cod_licencia ? String(s.cod_licencia) : '',
-          fecha_alta: s.fecha_alta,
-          fechaAlta: s.fecha_alta,
-          auditor: s.auditor,
-          patologia: s.patologia,
-          fecha_auditoria: s.fecha_auditoria,
-          fechaAuditoria: s.fecha_auditoria,
-          medico_interviniente: s.medico_interviniente,
-          medicoInterviniente: s.medico_interviniente,
-          matricula_medico_interviniente: s.matricula_medico_interviniente,
-          matriculaMedicoInterviniente: s.matricula_medico_interviniente,
-          establecimientos_o_sector: s.establecimientos_o_sector,
-          establecimientosOSector: s.establecimientos_o_sector,
-          fechaImportacion: s.created_at || new Date().toISOString(),
-          importId: 'import-supabase',
-        }));
+        const seenSisoKeys = new Set<string>();
+        const mapped: SisoLicense[] = [];
+        for (const s of dbSiso as any[]) {
+          const dedupKey = `${String(s.id ?? '').trim()}|${String(s.nro_empleado ?? '').trim()}|${String(s.fecha_desde ?? '').trim()}|${String(s.fecha_hasta ?? '').trim()}`;
+          if (seenSisoKeys.has(dedupKey)) continue;
+          seenSisoKeys.add(dedupKey);
+          mapped.push({
+            id: s.id,
+            siso_id: s.siso_id,
+            nro_empleado: s.nro_empleado,
+            nroEmpleado: s.nro_empleado || '',
+            dni: s.dni || '',
+            nombre: s.nombre || '',
+            email: s.email || '',
+            tipo: s.tipo || '',
+            carga: s.carga || '',
+            fecha_desde: s.fecha_desde,
+            fecha_hasta: s.fecha_hasta,
+            desde: s.fecha_desde || '',
+            hasta: s.fecha_hasta || '',
+            dias: s.dias || '',
+            justifica: s.justifica || '',
+            cod_licencia: s.cod_licencia ? String(s.cod_licencia) : '',
+            codLicencia: s.cod_licencia ? String(s.cod_licencia) : '',
+            fecha_alta: s.fecha_alta,
+            fechaAlta: s.fecha_alta,
+            auditor: s.auditor,
+            patologia: s.patologia,
+            fecha_auditoria: s.fecha_auditoria,
+            fechaAuditoria: s.fecha_auditoria,
+            medico_interviniente: s.medico_interviniente,
+            medicoInterviniente: s.medico_interviniente,
+            matricula_medico_interviniente: s.matricula_medico_interviniente,
+            matriculaMedicoInterviniente: s.matricula_medico_interviniente,
+            establecimientos_o_sector: s.establecimientos_o_sector,
+            establecimientosOSector: s.establecimientos_o_sector,
+            fechaImportacion: s.created_at || new Date().toISOString(),
+            importId: 'import-supabase',
+          });
+        }
+        this.sisoLicenses = mapped;
         this.notifyListeners();
       }
     } catch (e) {
@@ -1848,7 +1857,7 @@ class DataService {
   public async assignAgentToPuesto(
     puestoId: string,
     agenteId: string,
-    situacionRevista: 'Titular' | 'Interino' | 'Suplente' = 'Titular'
+    situacionRevista: SituacionRevista = 'Titular'
   ): Promise<Puesto> {
     const index = this.puestos.findIndex((p) => p.id === puestoId);
     if (index === -1) throw new Error('Puesto no encontrado.');
@@ -1902,6 +1911,94 @@ class DataService {
       sit_revista: situacionRevista,
       fecha_alta: today,
       activo: true,
+    });
+
+    this.notifyListeners();
+    return currentPuesto;
+  }
+
+  public async updatePuestoAssignment(
+    puestoId: string,
+    originalAgenteId: string,
+    newAgenteId: string,
+    situacionRevista: SituacionRevista,
+    orden?: number
+  ): Promise<Puesto> {
+    const index = this.puestos.findIndex((p) => p.id === puestoId);
+    if (index === -1) throw new Error('Puesto no encontrado.');
+
+    const currentPuesto = this.puestos[index];
+    if (
+      newAgenteId !== originalAgenteId &&
+      currentPuesto.agentesAsignados.some((a) => a.agenteId === newAgenteId)
+    ) {
+      throw new Error('El agente seleccionado ya se encuentra asignado en otra posición de este puesto.');
+    }
+
+    const numPuestoId = currentPuesto.puesto_id || parseInt(puestoId.replace(/\D/g, ''), 10);
+    const origAgObj = this.agents.find((a) => a.id === originalAgenteId);
+    const numOrigAgId = origAgObj?.agente_id || parseInt(originalAgenteId.replace(/\D/g, ''), 10);
+    const newAgObj = this.agents.find((a) => a.id === newAgenteId);
+    const numNewAgId = newAgObj?.agente_id || parseInt(newAgenteId.replace(/\D/g, ''), 10);
+
+    if (
+      !numPuestoId ||
+      isNaN(numPuestoId) ||
+      !numOrigAgId ||
+      isNaN(numOrigAgId) ||
+      !numNewAgId ||
+      isNaN(numNewAgId)
+    ) {
+      throw new Error('Identificadores inválidos de puesto o agente para Supabase.');
+    }
+
+    let query = supabase
+      .from('puestos_cargos')
+      .update({
+        agente_id: numNewAgId,
+        sit_revista: situacionRevista,
+      })
+      .eq('puesto_id', numPuestoId)
+      .eq('agente_id', numOrigAgId)
+      .eq('activo', true);
+
+    if (orden !== undefined) {
+      query = query.eq('orden', orden);
+    }
+
+    const { error } = await query;
+    if (error) {
+      throw new Error(error.message || 'Error al actualizar la asignación en Supabase.');
+    }
+
+    const formattedNewAgId = `ag-${numNewAgId}`;
+    currentPuesto.agentesAsignados = currentPuesto.agentesAsignados.map((a) => {
+      const matchesAg = a.agenteId === originalAgenteId;
+      const matchesOrd = orden === undefined || a.orden === orden;
+      if (matchesAg && matchesOrd) {
+        return {
+          ...a,
+          agenteId: formattedNewAgId,
+          situacionRevista,
+        };
+      }
+      return a;
+    });
+
+    this.puestosCargos = this.puestosCargos.map((pc) => {
+      if (
+        pc.puesto_id === numPuestoId &&
+        pc.agente_id === numOrigAgId &&
+        pc.activo !== false &&
+        (orden === undefined || pc.orden === orden)
+      ) {
+        return {
+          ...pc,
+          agente_id: numNewAgId,
+          sit_revista: situacionRevista,
+        };
+      }
+      return pc;
     });
 
     this.notifyListeners();
@@ -2632,41 +2729,49 @@ class DataService {
         q = q.eq('nro_empleado', legajoClean);
       }
 
-      const { data: dbSiso, error } = await q.order('fecha_desde', { ascending: false });
+      const { data: dbSiso, error } = await q.order('siso_id', { ascending: false });
       if (!error && dbSiso) {
-        return dbSiso.map((s: any): SisoLicense => ({
-          id: s.id,
-          siso_id: s.siso_id,
-          nro_empleado: s.nro_empleado,
-          nroEmpleado: s.nro_empleado,
-          dni: s.dni,
-          nombre: s.nombre,
-          email: s.email,
-          tipo: s.tipo,
-          carga: s.carga,
-          fecha_desde: s.fecha_desde,
-          fecha_hasta: s.fecha_hasta,
-          desde: s.fecha_desde,
-          hasta: s.fecha_hasta,
-          dias: s.dias,
-          justifica: s.justifica,
-          cod_licencia: s.cod_licencia ? String(s.cod_licencia) : '',
-          codLicencia: s.cod_licencia ? String(s.cod_licencia) : '',
-          fecha_alta: s.fecha_alta,
-          fechaAlta: s.fecha_alta,
-          auditor: s.auditor,
-          patologia: s.patologia,
-          fecha_auditoria: s.fecha_auditoria,
-          fechaAuditoria: s.fecha_auditoria,
-          medico_interviniente: s.medico_interviniente,
-          medicoInterviniente: s.medico_interviniente,
-          matricula_medico_interviniente: s.matricula_medico_interviniente,
-          matriculaMedicoInterviniente: s.matricula_medico_interviniente,
-          establecimientos_o_sector: s.establecimientos_o_sector,
-          establecimientosOSector: s.establecimientos_o_sector,
-          fechaImportacion: s.created_at || new Date().toISOString(),
-          importId: 'import-supabase',
-        }));
+        const seenSisoKeys = new Set<string>();
+        const mapped: SisoLicense[] = [];
+        for (const s of dbSiso as any[]) {
+          const dedupKey = `${String(s.id ?? '').trim()}|${String(s.nro_empleado ?? '').trim()}|${String(s.fecha_desde ?? '').trim()}|${String(s.fecha_hasta ?? '').trim()}`;
+          if (seenSisoKeys.has(dedupKey)) continue;
+          seenSisoKeys.add(dedupKey);
+          mapped.push({
+            id: s.id,
+            siso_id: s.siso_id,
+            nro_empleado: s.nro_empleado,
+            nroEmpleado: s.nro_empleado,
+            dni: s.dni,
+            nombre: s.nombre,
+            email: s.email,
+            tipo: s.tipo,
+            carga: s.carga,
+            fecha_desde: s.fecha_desde,
+            fecha_hasta: s.fecha_hasta,
+            desde: s.fecha_desde,
+            hasta: s.fecha_hasta,
+            dias: s.dias,
+            justifica: s.justifica,
+            cod_licencia: s.cod_licencia ? String(s.cod_licencia) : '',
+            codLicencia: s.cod_licencia ? String(s.cod_licencia) : '',
+            fecha_alta: s.fecha_alta,
+            fechaAlta: s.fecha_alta,
+            auditor: s.auditor,
+            patologia: s.patologia,
+            fecha_auditoria: s.fecha_auditoria,
+            fechaAuditoria: s.fecha_auditoria,
+            medico_interviniente: s.medico_interviniente,
+            medicoInterviniente: s.medico_interviniente,
+            matricula_medico_interviniente: s.matricula_medico_interviniente,
+            matriculaMedicoInterviniente: s.matricula_medico_interviniente,
+            establecimientos_o_sector: s.establecimientos_o_sector,
+            establecimientosOSector: s.establecimientos_o_sector,
+            fechaImportacion: s.created_at || new Date().toISOString(),
+            importId: 'import-supabase',
+          });
+        }
+        return mapped;
       }
     } catch (e) {
       console.warn('Error querying SISO from Supabase:', e);

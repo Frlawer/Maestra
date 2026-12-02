@@ -718,14 +718,14 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3">
-              {sisoLicenses.map((s) => {
+              {sisoLicenses.map((s, idx) => {
                 const justificaStatus = (s.justifica || '').toUpperCase();
                 const isJustificado = justificaStatus === 'JUSTIFICADO';
                 const isInjustificado = justificaStatus === 'INJUSTIFICADO';
 
                 return (
                   <div
-                    key={s.id}
+                    key={`mis-siso-${s.siso_id ?? s.id}-${idx}`}
                     className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-200 transition-all space-y-3"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
