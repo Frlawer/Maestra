@@ -33,6 +33,13 @@ export interface Horario {
   articulacion?: boolean;
 }
 
+export interface AreaDisciplinar {
+  id: string;
+  area_id: number;
+  descripcion: string;
+  siglas: string;
+}
+
 export interface Cargo {
   id: string;
   cargo_id?: number;
@@ -47,6 +54,7 @@ export interface Cargo {
   obligaciones?: string;
   area: string;
   area_id?: number | null;
+  areaSigla?: string;
   horarios: Horario[];
   tieneArticulacion: boolean;
   tiene_art?: boolean;

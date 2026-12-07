@@ -19,9 +19,14 @@ import {
   Filter,
   CheckCheck,
   GripVertical,
-  RefreshCw
+  RefreshCw,
+  Tag,
+  Save,
+  Check,
+  Copy,
+  Database
 } from 'lucide-react';
-import { Cargo, Puesto, Agent, Horario, DiaSemana, SituacionRevista } from '../../types';
+import { AreaDisciplinar, Cargo, Puesto, Agent, Horario, DiaSemana, SituacionRevista } from '../../types';
 import { dataService, formatDMY } from '../../services/dataService';
 import { AgentProfileModal } from './AgentProfileModal';
 
@@ -109,10 +114,15 @@ const getAgentStatusDisplay = (
 
 export const CargosPuestosModule: React.FC = () => {
   const [cargos, setCargos] = useState<Cargo[]>(() => dataService.getCargos());
+  const [areas, setAreas] = useState<AreaDisciplinar[]>(() => dataService.getAreas());
+  const [hasNativeSiglasCol, setHasNativeSiglasCol] = useState<boolean>(() =>
+    dataService.hasNativeAreasSiglasColumn()
+  );
   const [puestos, setPuestos] = useState<Puesto[]>(() => dataService.getPuestos());
   const [agents, setAgents] = useState<Agent[]>(() => dataService.getAgents());
   const [activeLicensesMap, setActiveLicensesMap] = useState(() => dataService.getActiveLicensesMap());
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeSectionTab, setActiveSectionTab] = useState<'cargos' | 'areas'>('cargos');
 
   // Drag-and-drop reordering state
   const [draggedCargoId, setDraggedCargoId] = useState<string | null>(null);
@@ -121,8 +131,33 @@ export const CargosPuestosModule: React.FC = () => {
   // Filtering & Pagination State
   const [cursoFilter, setCursoFilter] = useState<string>('TODOS');
   const [turnoFilter, setTurnoFilter] = useState<string>('TODOS');
+  const [areaFilter, setAreaFilter] = useState<string>('TODAS');
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
+
+  // Áreas table editing state
+  const [areaDrafts, setAreaDrafts] = useState<
+    Record<number, { descripcion: string; siglas: string }>
+  >({});
+  const [savingAreaId, setSavingAreaId] = useState<number | null>(null);
+  const [areasNotice, setAreasNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [newAreaDesc, setNewAreaDesc] = useState('');
+  const [newAreaSiglas, setNewAreaSiglas] = useState('');
+  const [isCreatingArea, setIsCreatingArea] = useState(false);
+  const [showAreaSqlModal, setShowAreaSqlModal] = useState(false);
+
+  // Bulk assign area modal state
+  const [showBulkAreaModal, setShowBulkAreaModal] = useState(false);
+  const [bulkSearch, setBulkSearch] = useState('');
+  const [bulkOnlyUnassigned, setBulkOnlyUnassigned] = useState(true);
+  const [bulkSelectedCargoIds, setBulkSelectedCargoIds] = useState<string[]>([]);
+  const [bulkTargetAreaId, setBulkTargetAreaId] = useState<string>('');
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
   // Modals state
   const [selectedCargoDetail, setSelectedCargoDetail] = useState<Cargo | null>(null);
@@ -174,6 +209,7 @@ export const CargosPuestosModule: React.FC = () => {
     descripcion: string;
     obligaciones: string;
     area: string;
+    area_id: number | null;
     horarios: Horario[];
     tieneArticulacion: boolean;
     horarioArticulacion?: Horario;
@@ -186,12 +222,16 @@ export const CargosPuestosModule: React.FC = () => {
     descripcion: '',
     obligaciones: '',
     area: '',
+    area_id: null,
     horarios: [],
     tieneArticulacion: false,
   });
 
   const refreshData = () => {
+    const nextAreas = dataService.getAreas();
     setCargos(dataService.getCargos());
+    setAreas(nextAreas);
+    setHasNativeSiglasCol(dataService.hasNativeAreasSiglasColumn());
     setPuestos(dataService.getPuestos());
     setAgents(dataService.getAgents());
     setActiveLicensesMap(dataService.getActiveLicensesMap());
@@ -207,6 +247,24 @@ export const CargosPuestosModule: React.FC = () => {
     });
     return unsub;
   }, []);
+
+  useEffect(() => {
+    setAreaDrafts((prev) => {
+      const next: Record<number, { descripcion: string; siglas: string }> = {};
+      for (const a of areas) {
+        next[a.area_id] = prev[a.area_id]
+          ? prev[a.area_id]
+          : { descripcion: a.descripcion, siglas: a.siglas || '' };
+      }
+      return next;
+    });
+  }, [areas]);
+
+  useEffect(() => {
+    if (!areasNotice) return;
+    const t = setTimeout(() => setAreasNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [areasNotice]);
 
   // Open Assign Agent to Post Modal
   const handleOpenAssign = async (e: React.MouseEvent, cargo: Cargo, existingPuesto?: Puesto) => {
@@ -381,7 +439,8 @@ export const CargosPuestosModule: React.FC = () => {
       seccion: '1°',
       descripcion: '',
       obligaciones: '1',
-      area: 'Exactas y Naturales',
+      area: '',
+      area_id: null,
       horarios: [
         { id: 'h-' + Date.now(), dia: 'Lunes', horaIngreso: '08:00', horaSalida: '09:20' },
       ],
@@ -402,13 +461,113 @@ export const CargosPuestosModule: React.FC = () => {
       seccion: cargo.seccion,
       descripcion: cargo.descripcion,
       obligaciones: cargo.obligaciones || '',
-      area: cargo.area,
+      area: cargo.area || '',
+      area_id: cargo.area_id ?? null,
       horarios: cargo.horarios ? [...cargo.horarios] : [],
       tieneArticulacion: cargo.tieneArticulacion,
       horarioArticulacion: cargo.horarioArticulacion,
       horariosArticulacion: cargo.horariosArticulacion,
     });
     setShowCargoFormModal(true);
+  };
+
+  const handleSaveAreaRow = async (areaId: number) => {
+    const draft = areaDrafts[areaId];
+    if (!draft) return;
+    setSavingAreaId(areaId);
+    setAreasNotice(null);
+    try {
+      const updated = await dataService.updateArea(areaId, {
+        descripcion: draft.descripcion,
+        siglas: draft.siglas,
+      });
+      setAreaDrafts((prev) => ({
+        ...prev,
+        [areaId]: { descripcion: updated.descripcion, siglas: updated.siglas },
+      }));
+      setAreasNotice({
+        type: 'success',
+        text: `Área "${updated.descripcion}" (${updated.siglas || 'sin siglas'}) guardada correctamente.`,
+      });
+      refreshData();
+    } catch (err: any) {
+      setAreasNotice({
+        type: 'error',
+        text: err?.message || 'Error al actualizar el área.',
+      });
+    } finally {
+      setSavingAreaId(null);
+    }
+  };
+
+  const handleCreateAreaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAreaDesc.trim()) return;
+    setIsCreatingArea(true);
+    setAreasNotice(null);
+    try {
+      const created = await dataService.createArea({
+        descripcion: newAreaDesc,
+        siglas: newAreaSiglas,
+      });
+      setNewAreaDesc('');
+      setNewAreaSiglas('');
+      setAreasNotice({
+        type: 'success',
+        text: `Área "${created.descripcion}" agregada con ID ${created.area_id}.`,
+      });
+      refreshData();
+    } catch (err: any) {
+      setAreasNotice({
+        type: 'error',
+        text: err?.message || 'Error al crear el área.',
+      });
+    } finally {
+      setIsCreatingArea(false);
+    }
+  };
+
+  const bulkFilteredCargos = useMemo(() => {
+    const q = bulkSearch.trim().toLowerCase();
+    return cargos.filter((c) => {
+      if (bulkOnlyUnassigned && c.area_id) return false;
+      if (!q) return true;
+      return (
+        c.descripcion.toLowerCase().includes(q) ||
+        c.secuencia.toLowerCase().includes(q) ||
+        c.curso.toLowerCase().includes(q) ||
+        c.seccion.toLowerCase().includes(q) ||
+        (c.area || '').toLowerCase().includes(q) ||
+        (c.areaSigla || '').toLowerCase().includes(q)
+      );
+    });
+  }, [cargos, bulkSearch, bulkOnlyUnassigned]);
+
+  const handleBulkAssignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (bulkSelectedCargoIds.length === 0) {
+      setBulkFeedback({ type: 'error', text: 'Seleccione al menos un cargo de la lista.' });
+      return;
+    }
+    setIsBulkSaving(true);
+    setBulkFeedback(null);
+    try {
+      const areaIdNum = bulkTargetAreaId ? Number(bulkTargetAreaId) : null;
+      const count = await dataService.bulkAssignAreaToCargos(bulkSelectedCargoIds, areaIdNum);
+      setBulkSelectedCargoIds([]);
+      setBulkFeedback({
+        type: 'success',
+        text: `Se actualizó el área en ${count} cargo(s) correctamente.`,
+      });
+      refreshData();
+    } catch (err: any) {
+      setBulkFeedback({
+        type: 'error',
+        text: err?.message || 'Error al asignar área masivamente.',
+      });
+    } finally {
+      setIsBulkSaving(false);
+    }
   };
 
   const handleAddHorario = () => {
@@ -495,6 +654,10 @@ export const CargosPuestosModule: React.FC = () => {
     return cargos.filter((c) => {
       if (turnoFilter !== 'TODOS' && c.turno !== turnoFilter) return false;
       if (cursoFilter !== 'TODOS' && !c.curso.includes(cursoFilter)) return false;
+      if (areaFilter === 'SIN_AREA' && c.area_id) return false;
+      if (areaFilter !== 'TODAS' && areaFilter !== 'SIN_AREA' && String(c.area_id || '') !== areaFilter) {
+        return false;
+      }
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
       return (
@@ -502,10 +665,11 @@ export const CargosPuestosModule: React.FC = () => {
         c.secuencia.toLowerCase().includes(q) ||
         c.curso.toLowerCase().includes(q) ||
         c.seccion.toLowerCase().includes(q) ||
-        c.area.toLowerCase().includes(q)
+        (c.area || '').toLowerCase().includes(q) ||
+        (c.areaSigla || '').toLowerCase().includes(q)
       );
     });
-  }, [cargos, turnoFilter, cursoFilter, searchQuery]);
+  }, [cargos, turnoFilter, cursoFilter, areaFilter, searchQuery]);
 
   const totalPages = pageSize === 9999 ? 1 : Math.ceil(filteredCargos.length / pageSize) || 1;
   const paginatedCargos = useMemo(() => {
@@ -526,6 +690,16 @@ export const CargosPuestosModule: React.FC = () => {
     return turno.substring(0, 2).toUpperCase();
   };
 
+  const cargoCountByAreaId = useMemo(() => {
+    const map = new Map<number, number>();
+    cargos.forEach((c) => {
+      if (c.area_id) {
+        map.set(Number(c.area_id), (map.get(Number(c.area_id)) || 0) + 1);
+      }
+    });
+    return map;
+  }, [cargos]);
+
   return (
     <div className="space-y-4">
       {/* Top Header */}
@@ -533,11 +707,11 @@ export const CargosPuestosModule: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
             <Briefcase className="w-6 h-6 text-blue-600" />
-            <span>Cargos y Puestos</span>
+            <span>Cargos, Puestos y Áreas Disciplinares</span>
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             onClick={async () => {
               await Promise.all([
@@ -553,6 +727,19 @@ export const CargosPuestosModule: React.FC = () => {
             <span>Sincronizar BD</span>
           </button>
           <button
+            type="button"
+            onClick={() => {
+              setBulkFeedback(null);
+              setBulkSelectedCargoIds([]);
+              setShowBulkAreaModal(true);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 font-semibold text-xs sm:text-sm border border-slate-300 transition-all cursor-pointer"
+            title="Asignar un Área Disciplinar a varios cargos a la vez"
+          >
+            <Tag className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Asignar Áreas en Lote</span>
+          </button>
+          <button
             onClick={handleOpenCreateCargo}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
           >
@@ -562,14 +749,51 @@ export const CargosPuestosModule: React.FC = () => {
         </div>
       </div>
 
+      {/* Sub-tabs Switcher: Cargos y Puestos vs Áreas Disciplinares */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('cargos')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+            activeSectionTab === 'cargos'
+              ? 'border-blue-600 text-blue-700'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Briefcase className="w-4 h-4" />
+          <span>Cargos y Puestos</span>
+          <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[11px] font-mono tabular-nums">
+            {cargos.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('areas')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+            activeSectionTab === 'areas'
+              ? 'border-blue-600 text-blue-700'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Tag className="w-4 h-4" />
+          <span>Áreas Disciplinares y Siglas</span>
+          <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[11px] font-mono tabular-nums">
+            {areas.length}
+          </span>
+        </button>
+      </div>
+
+      {activeSectionTab === 'cargos' && (
+        <>
       {/* Search and Filters Bar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs space-y-2.5">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
           {/* Real-time search */}
           <div className="md:col-span-2 relative">
             <input
               type="text"
-              placeholder="Buscar por nombre, secuencia, curso o sección..."
+              placeholder="Buscar por nombre, secuencia, curso, sección o área..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -625,6 +849,27 @@ export const CargosPuestosModule: React.FC = () => {
               <option value="Extendido">Turno Extendido (TE)</option>
               <option value="Intermedio">Turno Intermedio (TI)</option>
               <option value="Vespertino">Disponibilidad / Vespertino (TV)</option>
+            </select>
+          </div>
+
+          {/* Filter by Área Disciplinar */}
+          <div>
+            <select
+              value={areaFilter}
+              onChange={(e) => {
+                setAreaFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full py-2 px-3 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white font-medium text-slate-700 focus:border-blue-500 transition-all"
+            >
+              <option value="TODAS">Todas las Áreas</option>
+              <option value="SIN_AREA">Sin área asignada</option>
+              {areas.map((a) => (
+                <option key={a.id} value={String(a.area_id)}>
+                  {a.siglas ? `[${a.siglas}] ` : ''}
+                  {a.descripcion}
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -736,8 +981,17 @@ export const CargosPuestosModule: React.FC = () => {
                               <span className="text-slate-600">{obligShort}</span>
                             </>
                           )}
-                          <span className="text-slate-300 font-bold select-none">|</span>
-                          <span className="text-slate-300 font-bold select-none">|</span>
+                          {(cargo.areaSigla || cargo.area) && (
+                            <>
+                              <span className="text-slate-300 font-bold select-none">|</span>
+                              <span
+                                className="font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded text-[11px]"
+                                title={cargo.area}
+                              >
+                                {cargo.areaSigla || cargo.area}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </td>
 
@@ -943,6 +1197,204 @@ export const CargosPuestosModule: React.FC = () => {
           </div>
         )}
       </div>
+        </>
+      )}
+
+      {/* TAB 2: ÁREAS DISCIPLINARES Y SIGLAS EDITABLES */}
+      {activeSectionTab === 'areas' && (
+        <div className="space-y-4">
+          {areasNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-2 ${
+                areasNotice.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              <span>{areasNotice.text}</span>
+              <button type="button" onClick={() => setAreasNotice(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {!hasNativeSiglasCol && (
+            <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="w-4 h-4 text-slate-500 shrink-0" />
+                <span>
+                  Las siglas/acrónimos editados ya se guardan y sincronizan en la nube. Si deseás agregar la columna nativa <code className="font-mono bg-white px-1 rounded">siglas</code> en Supabase, ejecutá la migración SQL.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAreaSqlModal(true)}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
+              >
+                Ver SQL Supabase
+              </button>
+            </div>
+          )}
+
+          {/* Crear Nueva Área */}
+          <form
+            onSubmit={handleCreateAreaSubmit}
+            className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-end gap-3"
+          >
+            <div className="flex-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nueva Área Disciplinar
+              </label>
+              <input
+                type="text"
+                placeholder="Ej: Educación Tecnológica"
+                value={newAreaDesc}
+                onChange={(e) => setNewAreaDesc(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+            <div className="w-full sm:w-44">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Sigla / Acrónimo
+              </label>
+              <input
+                type="text"
+                maxLength={30}
+                placeholder="Ej: ET"
+                value={newAreaSiglas}
+                onChange={(e) => setNewAreaSiglas(e.target.value.toUpperCase())}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono uppercase outline-none focus:border-blue-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!newAreaDesc.trim() || isCreatingArea}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isCreatingArea ? 'Creando...' : 'Agregar Área'}</span>
+            </button>
+          </form>
+
+          {/* Tabla de Áreas */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm min-w-[680px]">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-bold uppercase text-[11px] tracking-wider border-b border-slate-200">
+                    <th className="py-3 px-3.5 w-16">ID</th>
+                    <th className="py-3 px-3.5">Área Disciplinar (Editable)</th>
+                    <th className="py-3 px-3.5 w-48">Siglas / Acrónimo (Editable)</th>
+                    <th className="py-3 px-3.5 w-36 text-center">Cargos</th>
+                    <th className="py-3 px-3.5 w-32 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {areas.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-slate-400">
+                        No hay áreas cargadas en la base de datos.
+                      </td>
+                    </tr>
+                  ) : (
+                    areas.map((area) => {
+                      const draft = areaDrafts[area.area_id] || {
+                        descripcion: area.descripcion,
+                        siglas: area.siglas || '',
+                      };
+                      const isDirty =
+                        draft.descripcion.trim() !== area.descripcion.trim() ||
+                        draft.siglas.trim().toUpperCase() !== (area.siglas || '').trim().toUpperCase();
+                      const count = cargoCountByAreaId.get(area.area_id) || 0;
+                      const isSavingRow = savingAreaId === area.area_id;
+
+                      return (
+                        <tr key={area.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-3.5 font-mono text-xs text-slate-500 tabular-nums">
+                            {area.area_id}
+                          </td>
+                          <td className="py-2.5 px-3.5">
+                            <input
+                              type="text"
+                              value={draft.descripcion}
+                              onChange={(e) =>
+                                setAreaDrafts((prev) => ({
+                                  ...prev,
+                                  [area.area_id]: { ...draft, descripcion: e.target.value },
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && isDirty) {
+                                  e.preventDefault();
+                                  handleSaveAreaRow(area.area_id);
+                                }
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 focus:border-blue-500 bg-white font-semibold text-slate-900 text-xs sm:text-sm outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3.5">
+                            <input
+                              type="text"
+                              maxLength={30}
+                              placeholder="Sin sigla"
+                              value={draft.siglas}
+                              onChange={(e) =>
+                                setAreaDrafts((prev) => ({
+                                  ...prev,
+                                  [area.area_id]: {
+                                    ...draft,
+                                    siglas: e.target.value.toUpperCase(),
+                                  },
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && isDirty) {
+                                  e.preventDefault();
+                                  handleSaveAreaRow(area.area_id);
+                                }
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 focus:border-blue-500 bg-white font-mono uppercase font-bold text-indigo-700 text-xs sm:text-sm outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAreaFilter(String(area.area_id));
+                                setCurrentPage(1);
+                                setActiveSectionTab('cargos');
+                              }}
+                              className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 font-semibold text-xs tabular-nums cursor-pointer"
+                              title="Ver cargos asignados a esta área"
+                            >
+                              {count} cargo{count === 1 ? '' : 's'}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right">
+                            <button
+                              type="button"
+                              disabled={!isDirty || isSavingRow}
+                              onClick={() => handleSaveAreaRow(area.area_id)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                isDirty
+                                  ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                                  : 'bg-slate-100 text-slate-400 cursor-default'
+                              }`}
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>{isSavingRow ? 'Guardando...' : 'Guardar'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL DE PERFIL COMPLETO DE AGENTE */}
       {viewingAgent && (
@@ -1442,8 +1894,12 @@ export const CargosPuestosModule: React.FC = () => {
                 <span className="font-semibold text-slate-800">{selectedCargoDetail.curso} {selectedCargoDetail.seccion}</span>
               </div>
               <div>
-                <span className="text-slate-400 block font-medium">Área:</span>
-                <span className="font-semibold text-slate-800">{selectedCargoDetail.area}</span>
+                <span className="text-slate-400 block font-medium">Área Disciplinar:</span>
+                <span className="font-semibold text-slate-800">
+                  {selectedCargoDetail.area
+                    ? `${selectedCargoDetail.areaSigla ? `[${selectedCargoDetail.areaSigla}] ` : ''}${selectedCargoDetail.area}`
+                    : 'Sin área asignada'}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block font-medium">Estado:</span>
@@ -1671,13 +2127,28 @@ export const CargosPuestosModule: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">
                     Área Disciplinar
                   </label>
-                  <input
-                    type="text"
-                    placeholder="Ej: Exactas y Naturales"
-                    value={cargoForm.area}
-                    onChange={(e) => setCargoForm({ ...cargoForm, area: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300"
-                  />
+                  <select
+                    value={cargoForm.area_id !== null && cargoForm.area_id !== undefined ? String(cargoForm.area_id) : ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const numId = val ? Number(val) : null;
+                      const areaObj = numId ? areas.find((a) => a.area_id === numId) : undefined;
+                      setCargoForm({
+                        ...cargoForm,
+                        area_id: numId,
+                        area: areaObj?.descripcion || '',
+                      });
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-medium text-slate-800 focus:border-blue-500 outline-none"
+                  >
+                    <option value="">— Sin área asignada —</option>
+                    {areas.map((a) => (
+                      <option key={a.id} value={String(a.area_id)}>
+                        {a.siglas ? `[${a.siglas}] ` : ''}
+                        {a.descripcion}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
@@ -1857,6 +2328,249 @@ export const CargosPuestosModule: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ASIGNACIÓN MASIVA DE ÁREAS A CARGOS */}
+      {showBulkAreaModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          onClick={() => !isBulkSaving && setShowBulkAreaModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Tag className="w-5 h-5 text-indigo-600" />
+                <div>
+                  <h3 className="font-bold text-base text-slate-900">
+                    Asignar Área Disciplinar en Lote
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Filtre los cargos (ej. por materia) y asígneles su Área Disciplinar en Supabase en un solo paso.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isBulkSaving}
+                onClick={() => setShowBulkAreaModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkAssignSubmit} className="flex-1 flex flex-col overflow-hidden">
+              <div className="p-4 sm:p-5 space-y-3 border-b border-slate-100 bg-slate-50/70">
+                {bulkFeedback && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-medium ${
+                      bulkFeedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-red-50 border-red-200 text-red-900'
+                    }`}
+                  >
+                    {bulkFeedback.text}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Filtrar cargos por materia / secuencia / curso
+                    </label>
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        placeholder="Ej: Matemática, Preceptor, Biología..."
+                        value={bulkSearch}
+                        onChange={(e) => setBulkSearch(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Área Disciplinar a asignar
+                    </label>
+                    <select
+                      value={bulkTargetAreaId}
+                      onChange={(e) => setBulkTargetAreaId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-medium outline-none focus:border-blue-500"
+                    >
+                      <option value="">— Quitar / Sin área asignada —</option>
+                      {areas.map((a) => (
+                        <option key={a.id} value={String(a.area_id)}>
+                          {a.siglas ? `[${a.siglas}] ` : ''}
+                          {a.descripcion}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={bulkOnlyUnassigned}
+                      onChange={(e) => setBulkOnlyUnassigned(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Mostrar solo cargos sin área asignada</span>
+                  </label>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkSelectedCargoIds(bulkFilteredCargos.map((c) => c.id))
+                      }
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Seleccionar todos ({bulkFilteredCargos.length})
+                    </button>
+                    {bulkSelectedCargoIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setBulkSelectedCargoIds([])}
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
+                      >
+                        Limpiar selección
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-2">
+                {bulkFilteredCargos.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    No hay cargos coincidentes con los filtros actuales.
+                  </div>
+                ) : (
+                  bulkFilteredCargos.map((c) => {
+                    const checked = bulkSelectedCargoIds.includes(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-xs cursor-pointer ${
+                          checked ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setBulkSelectedCargoIds((prev) => [...prev, c.id]);
+                              } else {
+                                setBulkSelectedCargoIds((prev) =>
+                                  prev.filter((id) => id !== c.id)
+                                );
+                              }
+                            }}
+                            className="rounded border-slate-300 text-blue-600"
+                          />
+                          <span className="font-mono text-slate-500">Sec. {c.secuencia}</span>
+                          <span className="font-bold text-slate-900 truncate">{c.descripcion}</span>
+                          <span className="text-slate-500">
+                            {c.curso} {c.seccion} • {getTurnoShort(c.turno)}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-medium text-indigo-700 shrink-0">
+                          {c.areaSigla || c.area || 'Sin área'}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                <span className="text-xs text-slate-600 tabular-nums">
+                  Seleccionados: <strong>{bulkSelectedCargoIds.length}</strong>
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={isBulkSaving}
+                    onClick={() => setShowBulkAreaModal(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-white cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={bulkSelectedCargoIds.length === 0 || isBulkSaving}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {isBulkSaving ? 'Aplicando...' : 'Aplicar Área'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: MIGRACIÓN SQL COLUMNA SIGLAS EN SUPABASE */}
+      {showAreaSqlModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          onClick={() => setShowAreaSqlModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-xl rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Database className="w-5 h-5 text-slate-700" />
+                <h3 className="font-bold text-base text-slate-900">
+                  Agregar columna siglas en tabla areas (Supabase)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAreaSqlModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Copiá y ejecutá este script en el SQL Editor de Supabase (también disponible en <code className="font-mono bg-slate-100 px-1 rounded">database/migration_areas_siglas.sql</code>):
+            </p>
+            <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto">
+{`ALTER TABLE public.areas
+  ADD COLUMN IF NOT EXISTS siglas VARCHAR(30);
+
+GRANT ALL ON TABLE public.areas TO anon, authenticated, service_role;`}
+            </pre>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(
+                    `ALTER TABLE public.areas\n  ADD COLUMN IF NOT EXISTS siglas VARCHAR(30);\n\nGRANT ALL ON TABLE public.areas TO anon, authenticated, service_role;`
+                  );
+                  setAreasNotice({ type: 'success', text: 'Script SQL copiado al portapapeles.' });
+                  setShowAreaSqlModal(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copiar SQL</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

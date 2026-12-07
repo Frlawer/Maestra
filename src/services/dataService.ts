@@ -1,9 +1,10 @@
 import { supabase } from './supabaseClient';
 import { authService } from './authService';
 import { db } from './firebase';
-import { collection, doc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
 import {
   Agent,
+  AreaDisciplinar,
   Cargo,
   Puesto,
   Horario,
@@ -349,6 +350,10 @@ export function formatDateTimeDMY(dateInput?: string | Date | null): string {
 
 class DataService {
   private agents: Agent[] = [];
+  private areas: AreaDisciplinar[] = [];
+  private areasHaveNativeSiglasCol = false;
+  private areaSiglasFallback = new Map<number, string>();
+  private areasSiglasFirestoreUnsub: (() => void) | null = null;
   private cargos: Cargo[] = [];
   private puestos: Puesto[] = [];
   private puestosCargos: PuestoCargo[] = [];
@@ -574,7 +579,11 @@ class DataService {
     };
   }
 
-  private mapDbCargo(c: any, horariosByCargoId: Map<number, any[]>): Cargo {
+  private mapDbCargo(
+    c: any,
+    horariosByCargoId: Map<number, any[]>,
+    areaById?: Map<number, AreaDisciplinar>
+  ): Cargo {
     const cargoHorariosList = horariosByCargoId.get(Number(c.cargo_id)) || [];
     const regularHorarios = cargoHorariosList
       .filter((h) => !h.articulacion)
@@ -612,6 +621,9 @@ class DataService {
       articulacion: true,
     }));
 
+    const numAreaId = c.area_id !== undefined && c.area_id !== null ? Number(c.area_id) : null;
+    const areaObj = numAreaId && areaById ? areaById.get(numAreaId) : undefined;
+
     return {
       id: `cargo-${c.cargo_id}`,
       cargo_id: c.cargo_id,
@@ -624,8 +636,9 @@ class DataService {
       seccion_raw: c.seccion || '',
       descripcion: c.descripccion || '',
       obligaciones: String(c.obligaciones || 1),
-      area: '',
-      area_id: c.area_id ?? null,
+      area: areaObj?.descripcion || '',
+      area_id: numAreaId,
+      areaSigla: areaObj?.siglas || undefined,
       horarios: regularHorarios,
       tieneArticulacion: Boolean(c.tiene_art) || artHorarios.length > 0,
       tiene_art: Boolean(c.tiene_art) || artHorarios.length > 0,
@@ -667,10 +680,79 @@ class DataService {
     };
   }
 
+  private syncCargosAreaLabels() {
+    const areaById = new Map<number, AreaDisciplinar>();
+    for (const area of this.areas) {
+      areaById.set(area.area_id, area);
+    }
+    this.cargos = this.cargos.map((c) => {
+      if (!c.area_id) {
+        return { ...c, area: '', areaSigla: undefined };
+      }
+      const found = areaById.get(Number(c.area_id));
+      return {
+        ...c,
+        area: found?.descripcion || '',
+        areaSigla: found?.siglas || undefined,
+      };
+    });
+  }
+
+  private ensureAreasSiglasFirestoreListener() {
+    if (this.areasSiglasFirestoreUnsub) return;
+    try {
+      this.areasSiglasFirestoreUnsub = onSnapshot(
+        doc(db, 'system_settings', 'areas_siglas_v1'),
+        (snap) => {
+          if (!snap.exists() || this.areasHaveNativeSiglasCol) return;
+          const rawMap = (snap.data()?.siglasMap || {}) as Record<string, string>;
+          this.areaSiglasFallback.clear();
+          Object.entries(rawMap).forEach(([k, v]) => {
+            const numId = Number(k);
+            if (!isNaN(numId)) {
+              this.areaSiglasFallback.set(numId, String(v || '').trim());
+            }
+          });
+          this.areas = this.areas.map((a) => ({
+            ...a,
+            siglas: this.areaSiglasFallback.get(a.area_id) ?? a.siglas,
+          }));
+          this.syncCargosAreaLabels();
+          this.notifyListeners();
+        },
+        (err) => {
+          console.warn('Firestore areas siglas listener notice:', err?.message || err);
+        }
+      );
+    } catch (e) {
+      console.warn('Could not attach Firestore areas siglas listener:', e);
+    }
+  }
+
+  private async loadAreaSiglasFallback(): Promise<void> {
+    try {
+      const snap = await getDoc(doc(db, 'system_settings', 'areas_siglas_v1'));
+      if (snap.exists()) {
+        const rawMap = (snap.data()?.siglasMap || {}) as Record<string, string>;
+        this.areaSiglasFallback.clear();
+        Object.entries(rawMap).forEach(([k, v]) => {
+          const numId = Number(k);
+          if (!isNaN(numId)) {
+            this.areaSiglasFallback.set(numId, String(v || '').trim());
+          }
+        });
+      }
+      this.ensureAreasSiglasFirestoreListener();
+    } catch (e) {
+      console.warn('Could not load areas siglas fallback:', e);
+    }
+  }
+
   public async refreshFromSupabase(): Promise<void> {
     try {
       const [
         agentesRes,
+        areasRes,
         cargosRes,
         horariosRes,
         puestosRes,
@@ -678,6 +760,7 @@ class DataService {
         typesRes,
       ] = await Promise.all([
         this.fetchAllRows('agentes', 'agente_id', true),
+        this.fetchAllRows('areas', 'area_id', true),
         this.fetchAllRows('cargos', 'orden_visual', true, 'cargo_id'),
         this.fetchAllRows('horarios_cargos', 'horario_id', true),
         this.fetchAllRows('puestos', 'puesto_id', true),
@@ -690,6 +773,35 @@ class DataService {
         console.error('Error fetching agentes from Supabase:', agentesRes.error.message);
       } else if (agentesRes.data) {
         this.agents = agentesRes.data.map((a) => this.mapDbAgent(a));
+      }
+
+      // 1b. Áreas Disciplinares
+      if (areasRes.error) {
+        console.error('Error fetching areas from Supabase:', areasRes.error.message);
+      } else if (areasRes.data) {
+        this.areasHaveNativeSiglasCol = areasRes.data.some((a: any) =>
+          Object.prototype.hasOwnProperty.call(a, 'siglas')
+        );
+        if (!this.areasHaveNativeSiglasCol) {
+          await this.loadAreaSiglasFallback();
+        }
+        this.areas = areasRes.data.map((a: any) => {
+          const numId = Number(a.area_id);
+          const nativeSigla =
+            a.siglas !== undefined && a.siglas !== null ? String(a.siglas).trim() : '';
+          const fallbackSigla = this.areaSiglasFallback.get(numId) || '';
+          return {
+            id: `area-${numId}`,
+            area_id: numId,
+            descripcion: String(a.descripccion || '').trim(),
+            siglas: this.areasHaveNativeSiglasCol ? nativeSigla : nativeSigla || fallbackSigla,
+          };
+        });
+      }
+
+      const areaById = new Map<number, AreaDisciplinar>();
+      for (const ar of this.areas) {
+        areaById.set(ar.area_id, ar);
       }
 
       // 2. Horarios + Cargos (solo activos)
@@ -711,7 +823,7 @@ class DataService {
       } else if (cargosRes.data) {
         this.cargos = cargosRes.data
           .filter((c: any) => c.activo !== false)
-          .map((c: any) => this.mapDbCargo(c, horariosByCargoId));
+          .map((c: any) => this.mapDbCargo(c, horariosByCargoId, areaById));
       }
 
       // 3. Puestos (solo activos)
@@ -854,6 +966,9 @@ class DataService {
         .channel('cpem25_realtime_sync')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'solicitud_licencias' }, () => {
           this.refreshRequestsFromSupabase(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'areas' }, () => {
+          this.scheduleRefreshFromSupabase();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'cargos' }, () => {
           this.scheduleRefreshFromSupabase();
@@ -1354,6 +1469,189 @@ class DataService {
     });
   }
 
+  // ÁREAS DISCIPLINARES
+  public getAreas(): AreaDisciplinar[] {
+    return [...this.areas].sort((a, b) => a.area_id - b.area_id);
+  }
+
+  public hasNativeAreasSiglasColumn(): boolean {
+    return this.areasHaveNativeSiglasCol;
+  }
+
+  public async createArea(payload: {
+    descripcion: string;
+    siglas?: string;
+  }): Promise<AreaDisciplinar> {
+    const cleanDesc = (payload.descripcion || '').trim().slice(0, 255);
+    const cleanSiglas = (payload.siglas || '').trim().toUpperCase().slice(0, 30);
+    if (!cleanDesc) {
+      throw new Error('La descripción del área es obligatoria.');
+    }
+
+    const dbRow: Record<string, any> = { descripccion: cleanDesc };
+    if (this.areasHaveNativeSiglasCol) {
+      dbRow.siglas = cleanSiglas || null;
+    }
+
+    const { data: inserted, error } = await this.insertWithIdentityFallback(
+      'areas',
+      'area_id',
+      dbRow
+    );
+
+    if (error || !inserted) {
+      throw new Error(error?.message || 'Error al crear área en Supabase.');
+    }
+
+    const newAreaId = Number(inserted.area_id);
+    if (!this.areasHaveNativeSiglasCol && cleanSiglas) {
+      this.areaSiglasFallback.set(newAreaId, cleanSiglas);
+      await setDoc(
+        doc(db, 'system_settings', 'areas_siglas_v1'),
+        {
+          siglasMap: Object.fromEntries(
+            Array.from(this.areaSiglasFallback.entries()).map(([k, v]) => [String(k), v])
+          ),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      this.ensureAreasSiglasFirestoreListener();
+    }
+
+    const newArea: AreaDisciplinar = {
+      id: `area-${newAreaId}`,
+      area_id: newAreaId,
+      descripcion: cleanDesc,
+      siglas: cleanSiglas,
+    };
+
+    this.areas.push(newArea);
+    this.notifyListeners();
+    return newArea;
+  }
+
+  public async updateArea(
+    areaId: number,
+    updates: { descripcion?: string; siglas?: string }
+  ): Promise<AreaDisciplinar> {
+    const idx = this.areas.findIndex((a) => a.area_id === areaId);
+    if (idx === -1) {
+      throw new Error('Área disciplinar no encontrada.');
+    }
+
+    const current = this.areas[idx];
+    const nextDesc =
+      updates.descripcion !== undefined
+        ? updates.descripcion.trim().slice(0, 255)
+        : current.descripcion;
+    const nextSiglas =
+      updates.siglas !== undefined
+        ? updates.siglas.trim().toUpperCase().slice(0, 30)
+        : current.siglas;
+
+    if (!nextDesc) {
+      throw new Error('La descripción del área no puede estar vacía.');
+    }
+
+    const sbPayload: Record<string, any> = {};
+    if (nextDesc !== current.descripcion) {
+      sbPayload.descripccion = nextDesc;
+    }
+    if (this.areasHaveNativeSiglasCol && updates.siglas !== undefined) {
+      sbPayload.siglas = nextSiglas || null;
+    }
+
+    if (Object.keys(sbPayload).length > 0) {
+      const { error } = await supabase
+        .from('areas')
+        .update(sbPayload)
+        .eq('area_id', areaId);
+
+      if (error) {
+        throw new Error(`Error actualizando área en Supabase: ${error.message}`);
+      }
+    }
+
+    // Si aún no existe la columna siglas en Supabase, intentar probar o persistir en Firestore
+    if (!this.areasHaveNativeSiglasCol && updates.siglas !== undefined) {
+      const { error: probeErr } = await supabase
+        .from('areas')
+        .update({ siglas: nextSiglas || null })
+        .eq('area_id', areaId);
+
+      if (!probeErr) {
+        this.areasHaveNativeSiglasCol = true;
+      } else {
+        this.areaSiglasFallback.set(areaId, nextSiglas);
+        await setDoc(
+          doc(db, 'system_settings', 'areas_siglas_v1'),
+          {
+            siglasMap: Object.fromEntries(
+              Array.from(this.areaSiglasFallback.entries()).map(([k, v]) => [String(k), v])
+            ),
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+        this.ensureAreasSiglasFirestoreListener();
+      }
+    }
+
+    const updatedArea: AreaDisciplinar = {
+      ...current,
+      descripcion: nextDesc,
+      siglas: nextSiglas,
+    };
+
+    this.areas[idx] = updatedArea;
+    this.syncCargosAreaLabels();
+    this.notifyListeners();
+    return updatedArea;
+  }
+
+  public async bulkAssignAreaToCargos(
+    cargoIds: string[],
+    areaId: number | null
+  ): Promise<number> {
+    const numIds = cargoIds
+      .map((id) => {
+        const c = this.cargos.find((x) => x.id === id);
+        return c?.cargo_id || parseInt(id.replace(/\D/g, ''), 10);
+      })
+      .filter((n) => !isNaN(n) && n > 0);
+
+    if (numIds.length === 0) return 0;
+
+    const { error } = await supabase
+      .from('cargos')
+      .update({ area_id: areaId ?? null })
+      .in('cargo_id', numIds);
+
+    if (error) {
+      throw new Error(`Error asignando área masivamente en Supabase: ${error.message}`);
+    }
+
+    const areaObj = areaId ? this.areas.find((a) => a.area_id === areaId) : undefined;
+    const idSet = new Set(numIds);
+
+    this.cargos = this.cargos.map((c) => {
+      const cid = c.cargo_id || parseInt(c.id.replace(/\D/g, ''), 10);
+      if (idSet.has(cid)) {
+        return {
+          ...c,
+          area_id: areaId ?? null,
+          area: areaObj?.descripcion || '',
+          areaSigla: areaObj?.siglas || undefined,
+        };
+      }
+      return c;
+    });
+
+    this.notifyListeners();
+    return numIds.length;
+  }
+
   private async persistCargoOrdersToSupabase(changedCargos: Cargo[]): Promise<void> {
     if (changedCargos.length === 0) return;
     const chunkSize = 25;
@@ -1467,6 +1765,20 @@ class DataService {
     return this.getCargos();
   }
 
+  private resolveAreaId(areaId?: number | null, areaLabel?: string): number | null {
+    if (areaId !== undefined) {
+      return areaId === null || isNaN(Number(areaId)) ? null : Number(areaId);
+    }
+    const clean = (areaLabel || '').trim().toLowerCase();
+    if (!clean) return null;
+    const matched = this.areas.find(
+      (a) =>
+        a.descripcion.toLowerCase() === clean ||
+        (a.siglas && a.siglas.toLowerCase() === clean)
+    );
+    return matched ? matched.area_id : null;
+  }
+
   public async createCargo(data: Omit<Cargo, 'id'>): Promise<Cargo> {
     const rawCurso = (data.curso_raw || data.curso.replace(/\D/g, '') || data.curso.trim())
       .slice(0, 2);
@@ -1475,6 +1787,7 @@ class DataService {
     const turnoCode = turnoLabelToCode(data.turno, data.turno_codigo);
     const secuenciaNum = parseInt(String(data.secuencia).replace(/\D/g, ''), 10) || 1;
     const obligacionesNum = parseInt(String(data.obligaciones || '1').replace(/\D/g, ''), 10) || 1;
+    const resolvedAreaId = this.resolveAreaId(data.area_id, data.area);
     const maxOrden = this.cargos.reduce((max, c) => Math.max(max, c.ordenVisual || 0), 0);
     const nextOrden = data.ordenVisual || maxOrden + 1;
 
@@ -1488,6 +1801,7 @@ class DataService {
         seccion: rawSeccion || null,
         descripccion: data.descripcion.trim().slice(0, 150),
         obligaciones: obligacionesNum,
+        area_id: resolvedAreaId,
         activo: true,
         tiene_art: Boolean(data.tieneArticulacion),
         orden_visual: nextOrden,
@@ -1550,9 +1864,11 @@ class DataService {
     }
 
     await this.refreshFromSupabase();
+    const areaById = new Map<number, AreaDisciplinar>();
+    this.areas.forEach((a) => areaById.set(a.area_id, a));
     const createdCargo =
       this.cargos.find((c) => c.cargo_id === insCargo.cargo_id) ||
-      this.mapDbCargo(insCargo, new Map());
+      this.mapDbCargo(insCargo, new Map(), areaById);
     return createdCargo;
   }
 
@@ -1586,6 +1902,11 @@ class DataService {
     }
     if (updates.obligaciones !== undefined) {
       sbUpdates.obligaciones = parseInt(String(updates.obligaciones).replace(/\D/g, ''), 10) || 1;
+    }
+    if (updates.area_id !== undefined) {
+      sbUpdates.area_id = updates.area_id === null || isNaN(Number(updates.area_id)) ? null : Number(updates.area_id);
+    } else if (updates.area !== undefined) {
+      sbUpdates.area_id = this.resolveAreaId(undefined, updates.area);
     }
     if (updates.activo !== undefined) sbUpdates.activo = updates.activo;
     if (updates.tieneArticulacion !== undefined) sbUpdates.tiene_art = updates.tieneArticulacion;
