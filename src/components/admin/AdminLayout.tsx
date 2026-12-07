@@ -24,7 +24,8 @@ import {
   Cloud,
   Check,
   Users2,
-  Network
+  Network,
+  ClipboardCheck
 } from 'lucide-react';
 import { authService } from '../../services/authService';
 import { SystemUser, LicenseRequest } from '../../types';
@@ -39,6 +40,7 @@ import { SuperadminArchivosModule } from './SuperadminArchivosModule';
 import { AsambleaModule } from './AsambleaModule';
 import { ArticulacionesModule } from './ArticulacionesModule';
 import { HorariosModule } from './HorariosModule';
+import { AusenciasDiariasModule } from './AusenciasDiariasModule';
 
 interface AdminLayoutProps {
   onSwitchToPublicPortal: () => void;
@@ -49,6 +51,7 @@ export type AdminTab =
   | 'dashboard'
   | 'cargos'
   | 'horarios'
+  | 'ausencias'
   | 'solicitudes'
   | 'agentes'
   | 'siso'
@@ -90,6 +93,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5 shrink-0" /> },
     { id: 'cargos', label: 'Cargos y Puestos', icon: <Briefcase className="w-5 h-5 shrink-0" /> },
     { id: 'horarios', label: 'Asignar Horarios', icon: <Clock className="w-5 h-5 shrink-0" /> },
+    { id: 'ausencias', label: 'Ausencias Áulicas', icon: <ClipboardCheck className="w-5 h-5 shrink-0" /> },
     { id: 'solicitudes', label: 'Solicitudes de Licencias', icon: <FileText className="w-5 h-5 shrink-0" /> },
     { id: 'agentes', label: 'Agentes', icon: <Users className="w-5 h-5 shrink-0" /> },
     { id: 'siso', label: 'SISO (Carga y Filtros)', icon: <FileSpreadsheet className="w-5 h-5 shrink-0" /> },
@@ -537,6 +541,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           {activeTab === 'cargos' && <CargosPuestosModule />}
 
           {activeTab === 'horarios' && <HorariosModule />}
+
+          {activeTab === 'ausencias' && <AusenciasDiariasModule />}
 
           {activeTab === 'solicitudes' && (
             <SolicitudesAdminModule

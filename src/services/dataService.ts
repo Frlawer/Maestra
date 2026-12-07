@@ -1,5 +1,7 @@
 import { supabase } from './supabaseClient';
 import { authService } from './authService';
+import { db } from './firebase';
+import { collection, doc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
 import {
   Agent,
   Cargo,
@@ -16,7 +18,13 @@ import {
   HistorialEstadoSolicitud,
   PuestoCargo,
   SituacionRevista,
+  AusenciaModulo,
+  AusenciaEditHistoryItem,
+  AusenciaSlotTipo,
+  PreceptoriaSession,
+  RespaldoAusencia,
 } from '../types';
+import { getDiaSemanaFromYMD } from '../utils/horariosUtils';
 
 const LEGACY_STORAGE_KEYS = [
   'cpem_agents_v7',
@@ -349,6 +357,9 @@ class DataService {
   private sisoLicenses: SisoLicense[] = [];
   private sisoImports: SisoImportHistory[] = [];
   private auditLogs: AuditLog[] = [];
+  private ausenciasModulos: AusenciaModulo[] = [];
+  private ausenciasStorageMode: 'supabase' | 'firestore' = 'supabase';
+  private ausenciasFirestoreUnsub: (() => void) | null = null;
   private initialized = false;
   private isLoaded = false;
   private loadPromise: Promise<void> | null = null;
@@ -760,6 +771,9 @@ class DataService {
       // 6. Solicitudes de Licencias
       await this.refreshRequestsFromSupabase(false);
 
+      // 7. Ausencias por módulo (Preceptoría)
+      await this.refreshAusenciasFromStore(false);
+
       this.isLoaded = true;
       this.notifyListeners();
     } catch (err) {
@@ -861,6 +875,9 @@ class DataService {
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'siso_licencias' }, () => {
           this.refreshSisoFromSupabase();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ausencias_modulos' }, () => {
+          this.refreshAusenciasFromStore(true);
         })
         .subscribe();
     } catch (e) {
@@ -3415,6 +3432,634 @@ class DataService {
       longLicensesCount,
       totalSisoLicenses: this.sisoLicenses.length,
       totalRequests: this.requests.length,
+    };
+  }
+
+  // ============================================================================
+  // CONTROL DE AUSENCIAS ÁULICAS / POR MÓDULO (PRECEPTORÍA + ADMIN)
+  // ============================================================================
+
+  private mapDbAusencia(row: any): AusenciaModulo {
+    const rawHistory = Array.isArray(row.historial_ediciones)
+      ? row.historial_ediciones
+      : Array.isArray(row.historialEdiciones)
+      ? row.historialEdiciones
+      : [];
+
+    const cargoIdStr = row.cargoId || `cargo-${row.cargo_id}`;
+    const agenteAusenteIdStr = row.agenteAusenteId || `ag-${row.agente_ausente_id}`;
+
+    return {
+      id: row.id || `aus-${row.ausencia_id}`,
+      ausencia_id: row.ausencia_id,
+      fecha: String(row.fecha || '').slice(0, 10),
+      diaSemana: (row.dia_semana || row.diaSemana || getDiaSemanaFromYMD(String(row.fecha || '').slice(0, 10)) || 'Lunes') as any,
+      cargoId: cargoIdStr,
+      cargo_id: row.cargo_id,
+      horarioId: row.horarioId || (row.horario_id ? `horario-${row.horario_id}` : undefined),
+      horario_id: row.horario_id ?? null,
+      horaIngreso: String(row.hora_desde || row.horaIngreso || '').slice(0, 5),
+      horaSalida: String(row.hora_hasta || row.horaSalida || '').slice(0, 5),
+      moduloLabel: row.modulo_label || row.moduloLabel || 'Horario Cargo',
+      tipoSlot: (row.tipo_slot || row.tipoSlot || 'CLASE') as AusenciaSlotTipo,
+      turno: row.turno || 'Mañana',
+      agenteAusenteId: agenteAusenteIdStr,
+      agente_ausente_id: row.agente_ausente_id,
+      agenteAusenteLegajo: String(row.agente_ausente_legajo || row.agenteAusenteLegajo || ''),
+      agenteAusenteNombre: row.agente_ausente_nombre || row.agenteAusenteNombre || '',
+      observacion: row.observacion || undefined,
+      estado: row.estado === 'anulada' ? 'anulada' : 'activa',
+      registradoPorAgenteId: row.registradoPorAgenteId || (row.registrado_por_agente_id ? `ag-${row.registrado_por_agente_id}` : undefined),
+      registrado_por_agente_id: row.registrado_por_agente_id ?? null,
+      registradoPorLegajo: String(row.registrado_por_legajo || row.registradoPorLegajo || ''),
+      registradoPorNombre: row.registrado_por_nombre || row.registradoPorNombre || '',
+      registradoPorCargo: row.registrado_por_cargo || row.registradoPorCargo || '',
+      actualizadoPorLegajo: row.actualizado_por_legajo || row.actualizadoPorLegajo || undefined,
+      actualizadoPorNombre: row.actualizado_por_nombre || row.actualizadoPorNombre || undefined,
+      historialEdiciones: rawHistory,
+      createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+      updatedAt: row.updated_at || row.updatedAt || new Date().toISOString(),
+    };
+  }
+
+  private ensureAusenciasFirestoreListener() {
+    if (this.ausenciasFirestoreUnsub) return;
+    try {
+      this.ausenciasFirestoreUnsub = onSnapshot(
+        collection(db, 'system_settings'),
+        (snap) => {
+          const items: AusenciaModulo[] = [];
+          snap.forEach((docSnap) => {
+            if (docSnap.id.startsWith('ausmod_')) {
+              items.push(this.mapDbAusencia({ id: docSnap.id, ...docSnap.data() }));
+            }
+          });
+          items.sort(
+            (a, b) =>
+              b.fecha.localeCompare(a.fecha) ||
+              a.horaIngreso.localeCompare(b.horaIngreso) ||
+              b.createdAt.localeCompare(a.createdAt)
+          );
+          this.ausenciasModulos = items;
+          this.notifyListeners();
+        },
+        (err) => {
+          console.warn('Firestore ausencias listener notice:', err?.message || err);
+        }
+      );
+    } catch (e) {
+      console.warn('Could not attach Firestore ausencias listener:', e);
+    }
+  }
+
+  public async refreshAusenciasFromStore(notify = true): Promise<void> {
+    try {
+      const { data, error } = await this.fetchAllRows(
+        'ausencias_modulos',
+        'fecha',
+        false,
+        'ausencia_id'
+      );
+
+      if (!error && data) {
+        this.ausenciasStorageMode = 'supabase';
+        this.ausenciasModulos = data.map((row: any) => this.mapDbAusencia(row));
+        if (notify) this.notifyListeners();
+        return;
+      }
+
+      const msg = `${error?.message || ''} ${error?.code || ''}`.toLowerCase();
+      if (
+        msg.includes('pgrst205') ||
+        msg.includes('does not exist') ||
+        msg.includes('schema cache') ||
+        msg.includes('could not find the table')
+      ) {
+        this.ausenciasStorageMode = 'firestore';
+        const snap = await getDocs(collection(db, 'system_settings'));
+        const items: AusenciaModulo[] = [];
+        snap.forEach((docSnap) => {
+          if (docSnap.id.startsWith('ausmod_')) {
+            items.push(this.mapDbAusencia({ id: docSnap.id, ...docSnap.data() }));
+          }
+        });
+        items.sort(
+          (a, b) =>
+            b.fecha.localeCompare(a.fecha) ||
+            a.horaIngreso.localeCompare(b.horaIngreso) ||
+            b.createdAt.localeCompare(a.createdAt)
+        );
+        this.ausenciasModulos = items;
+        this.ensureAusenciasFirestoreListener();
+        if (notify) this.notifyListeners();
+      } else if (error) {
+        console.warn('Error fetching ausencias_modulos:', error.message);
+      }
+    } catch (err) {
+      console.warn('Error refreshing ausencias:', err);
+    }
+  }
+
+  public getAusenciasStorageMode(): 'supabase' | 'firestore' {
+    return this.ausenciasStorageMode;
+  }
+
+  public getAusenciasModulos(includeAnuladas = false): AusenciaModulo[] {
+    if (includeAnuladas) return this.ausenciasModulos;
+    return this.ausenciasModulos.filter((a) => a.estado !== 'anulada');
+  }
+
+  public getAusenciasPorFecha(fecha: string, includeAnuladas = true): AusenciaModulo[] {
+    return this.ausenciasModulos.filter(
+      (a) => a.fecha === fecha && (includeAnuladas || a.estado !== 'anulada')
+    );
+  }
+
+  public async verifyPreceptoriaAccess(
+    dniInput: string,
+    legajoInput: string
+  ): Promise<{ success: boolean; session?: PreceptoriaSession; error?: string }> {
+    await this.initialize();
+
+    const cleanDni = String(dniInput || '').replace(/\D/g, '');
+    const cleanLegajo = String(legajoInput || '').replace(/\D/g, '');
+
+    if (!cleanDni || !cleanLegajo) {
+      return {
+        success: false,
+        error: 'Debe ingresar tanto su número de DNI como su número de Legajo.',
+      };
+    }
+
+    const allAgents = this.getAgents();
+    const matchedAgent = allAgents.find((ag) => {
+      if (!ag.activo) return false;
+      const agDni = String(ag.dni || '').replace(/\D/g, '');
+      const agLegajo = String(ag.employeeNumber || ag.legajo || '').replace(/\D/g, '');
+      return agDni === cleanDni && agLegajo === cleanLegajo;
+    });
+
+    if (!matchedAgent) {
+      return {
+        success: false,
+        error: 'No se encontró un agente activo con esa combinación de DNI y Legajo.',
+      };
+    }
+
+    // Buscar asignación activa en Jefe o Subjefe de Preceptores
+    const preceptoriaPuestos = this.puestos.filter((p) => {
+      if (p.activo === false) return false;
+      const isAssigned = p.agentesAsignados.some(
+        (asig) =>
+          asig.agenteId === matchedAgent.id ||
+          (matchedAgent.agente_id && asig.agenteId === `ag-${matchedAgent.agente_id}`) ||
+          (matchedAgent.agente_id && asig.agenteId === String(matchedAgent.agente_id))
+      );
+      if (!isAssigned) return false;
+
+      const cargo = this.cargos.find(
+        (c) => c.id === p.cargoId || (p.cargo_id !== undefined && c.cargo_id === p.cargo_id)
+      );
+      if (!cargo || cargo.activo === false) return false;
+      const desc = (cargo.descripcion || '').toLowerCase();
+      return desc.includes('jefe de preceptores') || desc.includes('subjefe de preceptores');
+    });
+
+    if (preceptoriaPuestos.length === 0) {
+      return {
+        success: false,
+        error:
+          'Sus datos coinciden, pero actualmente no figura asignado al cargo de Jefe de Preceptores o Subjefe de Preceptores.',
+      };
+    }
+
+    // Priorizar el rol exacto (Subjefe si solo tiene Subjefe, o Jefe si tiene Jefe)
+    const matchedCargos = preceptoriaPuestos
+      .map((p) =>
+        this.cargos.find(
+          (c) => c.id === p.cargoId || (p.cargo_id !== undefined && c.cargo_id === p.cargo_id)
+        )
+      )
+      .filter((c): c is Cargo => Boolean(c));
+
+    const subjefeCargo = matchedCargos.find((c) =>
+      (c.descripcion || '').toLowerCase().includes('subjefe')
+    );
+    const jefeCargo = matchedCargos.find(
+      (c) =>
+        (c.descripcion || '').toLowerCase().includes('jefe') &&
+        !(c.descripcion || '').toLowerCase().includes('subjefe')
+    );
+
+    const primaryCargo = jefeCargo || subjefeCargo || matchedCargos[0];
+    const isSubjefe = (primaryCargo.descripcion || '').toLowerCase().includes('subjefe');
+
+    const session: PreceptoriaSession = {
+      agenteId: matchedAgent.id,
+      agente_id: matchedAgent.agente_id,
+      legajo: String(matchedAgent.employeeNumber || matchedAgent.legajo || cleanLegajo),
+      dni: String(matchedAgent.dni || cleanDni),
+      fullName: matchedAgent.fullName,
+      cargoId: primaryCargo.id,
+      cargoDescripcion: isSubjefe ? 'Subjefe de Preceptores' : 'Jefe de Preceptores',
+      turnoHabitual: primaryCargo.turno || (isSubjefe ? 'Tarde' : 'Mañana'),
+      loggedInAt: new Date().toISOString(),
+    };
+
+    return { success: true, session };
+  }
+
+  public async registrarAusenciasModulos(
+    items: Array<{
+      fecha: string;
+      cargoId: string;
+      horarioId?: string;
+      horaIngreso: string;
+      horaSalida: string;
+      moduloLabel: string;
+      tipoSlot: AusenciaSlotTipo;
+      turno: string;
+      agenteAusenteId: string;
+      observacion?: string;
+    }>,
+    actor: PreceptoriaSession
+  ): Promise<{ createdCount: number; skippedDuplicates: number; records: AusenciaModulo[] }> {
+    await this.initialize();
+    const nowIso = new Date().toISOString();
+    const createdRecords: AusenciaModulo[] = [];
+    let skippedDuplicates = 0;
+
+    for (const item of items) {
+      const duplicate = this.ausenciasModulos.find(
+        (existing) =>
+          existing.estado === 'activa' &&
+          existing.fecha === item.fecha &&
+          existing.cargoId === item.cargoId &&
+          existing.horaIngreso === item.horaIngreso &&
+          existing.horaSalida === item.horaSalida &&
+          existing.agenteAusenteId === item.agenteAusenteId
+      );
+
+      if (duplicate) {
+        skippedDuplicates++;
+        continue;
+      }
+
+      const agObj = this.agents.find((a) => a.id === item.agenteAusenteId);
+      const cargoObj = this.cargos.find((c) => c.id === item.cargoId);
+      const numCargoId =
+        cargoObj?.cargo_id || parseInt(item.cargoId.replace(/\D/g, ''), 10) || undefined;
+      const numAgenteId =
+        agObj?.agente_id || parseInt(item.agenteAusenteId.replace(/\D/g, ''), 10) || undefined;
+      const numHorarioId =
+        item.horarioId && /^\d+$/.test(item.horarioId.replace(/^horario-/, ''))
+          ? parseInt(item.horarioId.replace(/^horario-/, ''), 10)
+          : null;
+      const diaSemana = getDiaSemanaFromYMD(item.fecha) || 'Lunes';
+      const agenteNombre = agObj?.fullName || `Agente ${item.agenteAusenteId}`;
+      const agenteLegajo = String(agObj?.employeeNumber || agObj?.legajo || '');
+
+      const historyEntry: AusenciaEditHistoryItem = {
+        id: `ah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        accion: 'CREACION',
+        legajo: actor.legajo,
+        nombre: actor.fullName,
+        fechaHora: nowIso,
+        detalle: `Ausencia registrada por ${actor.cargoDescripcion} (${item.moduloLabel})${
+          item.observacion?.trim() ? ` — Obs: ${item.observacion.trim()}` : ''
+        }`,
+      };
+
+      const baseRecord: AusenciaModulo = {
+        id: `ausmod_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        fecha: item.fecha,
+        diaSemana,
+        cargoId: item.cargoId,
+        cargo_id: numCargoId,
+        horarioId: item.horarioId,
+        horario_id: numHorarioId,
+        horaIngreso: item.horaIngreso,
+        horaSalida: item.horaSalida,
+        moduloLabel: item.moduloLabel,
+        tipoSlot: item.tipoSlot,
+        turno: item.turno,
+        agenteAusenteId: item.agenteAusenteId,
+        agente_ausente_id: numAgenteId,
+        agenteAusenteLegajo: agenteLegajo,
+        agenteAusenteNombre: agenteNombre,
+        observacion: item.observacion?.trim() || undefined,
+        estado: 'activa',
+        registradoPorAgenteId: actor.agenteId,
+        registrado_por_agente_id: actor.agente_id || null,
+        registradoPorLegajo: actor.legajo,
+        registradoPorNombre: actor.fullName,
+        registradoPorCargo: actor.cargoDescripcion,
+        actualizadoPorLegajo: actor.legajo,
+        actualizadoPorNombre: actor.fullName,
+        historialEdiciones: [historyEntry],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (this.ausenciasStorageMode === 'supabase' && numCargoId && numAgenteId) {
+        const dbPayload = {
+          fecha: baseRecord.fecha,
+          dia_semana: baseRecord.diaSemana,
+          cargo_id: numCargoId,
+          horario_id: numHorarioId,
+          hora_desde: baseRecord.horaIngreso,
+          hora_hasta: baseRecord.horaSalida,
+          modulo_label: baseRecord.moduloLabel,
+          tipo_slot: baseRecord.tipoSlot,
+          turno: baseRecord.turno,
+          agente_ausente_id: numAgenteId,
+          agente_ausente_legajo: baseRecord.agenteAusenteLegajo,
+          agente_ausente_nombre: baseRecord.agenteAusenteNombre,
+          observacion: baseRecord.observacion || null,
+          estado: 'activa',
+          registrado_por_agente_id: actor.agente_id || null,
+          registrado_por_legajo: baseRecord.registradoPorLegajo,
+          registrado_por_nombre: baseRecord.registradoPorNombre,
+          registrado_por_cargo: baseRecord.registradoPorCargo,
+          actualizado_por_legajo: baseRecord.actualizadoPorLegajo,
+          actualizado_por_nombre: baseRecord.actualizadoPorNombre,
+          historial_ediciones: baseRecord.historialEdiciones,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+
+        const { data: ins, error } = await this.insertWithIdentityFallback(
+          'ausencias_modulos',
+          'ausencia_id',
+          dbPayload
+        );
+
+        if (!error && ins) {
+          const mapped = this.mapDbAusencia(ins);
+          this.ausenciasModulos.unshift(mapped);
+          createdRecords.push(mapped);
+          continue;
+        }
+
+        const msg = `${error?.message || ''} ${error?.code || ''}`.toLowerCase();
+        if (
+          msg.includes('pgrst205') ||
+          msg.includes('does not exist') ||
+          msg.includes('schema cache') ||
+          msg.includes('could not find the table')
+        ) {
+          this.ausenciasStorageMode = 'firestore';
+          this.ensureAusenciasFirestoreListener();
+        } else if (error) {
+          throw new Error(error.message || 'Error guardando ausencia en Supabase.');
+        }
+      }
+
+      // Firestore persistence fallback
+      await setDoc(doc(db, 'system_settings', baseRecord.id), baseRecord);
+      this.ausenciasModulos.unshift(baseRecord);
+      createdRecords.push(baseRecord);
+    }
+
+    if (createdRecords.length > 0) {
+      this.notifyListeners();
+    }
+
+    return {
+      createdCount: createdRecords.length,
+      skippedDuplicates,
+      records: createdRecords,
+    };
+  }
+
+  public async editarAusenciaModulo(
+    ausenciaId: string,
+    updates: {
+      agenteAusenteId?: string;
+      observacion?: string;
+      estado?: 'activa' | 'anulada';
+    },
+    actor: { legajo: string; nombre: string }
+  ): Promise<AusenciaModulo> {
+    const idx = this.ausenciasModulos.findIndex((a) => a.id === ausenciaId);
+    if (idx === -1) {
+      throw new Error('Registro de ausencia no encontrado.');
+    }
+
+    const current = this.ausenciasModulos[idx];
+    const nowIso = new Date().toISOString();
+    const changes: string[] = [];
+
+    let nextAgenteId = current.agenteAusenteId;
+    let nextAgenteNumId = current.agente_ausente_id;
+    let nextAgenteLegajo = current.agenteAusenteLegajo;
+    let nextAgenteNombre = current.agenteAusenteNombre;
+
+    if (updates.agenteAusenteId && updates.agenteAusenteId !== current.agenteAusenteId) {
+      const newAg = this.agents.find((a) => a.id === updates.agenteAusenteId);
+      if (!newAg) {
+        throw new Error('Agente seleccionado no encontrado.');
+      }
+      nextAgenteId = newAg.id;
+      nextAgenteNumId = newAg.agente_id;
+      nextAgenteLegajo = String(newAg.employeeNumber || newAg.legajo || '');
+      nextAgenteNombre = newAg.fullName;
+      changes.push(
+        `Docente cambiado de "${current.agenteAusenteNombre} (Leg. ${current.agenteAusenteLegajo})" a "${nextAgenteNombre} (Leg. ${nextAgenteLegajo})"`
+      );
+    }
+
+    const nextObs =
+      updates.observacion !== undefined
+        ? updates.observacion.trim() || undefined
+        : current.observacion;
+    if (updates.observacion !== undefined && (nextObs || '') !== (current.observacion || '')) {
+      changes.push(
+        nextObs
+          ? `Observación actualizada: "${nextObs}"`
+          : `Observación eliminada (antes: "${current.observacion}")`
+      );
+    }
+
+    const nextEstado = updates.estado || current.estado;
+    let accion: AusenciaEditHistoryItem['accion'] = 'EDICION';
+    if (nextEstado !== current.estado) {
+      if (nextEstado === 'anulada') {
+        accion = 'ANULACION';
+        changes.push('Ausencia anulada');
+      } else {
+        accion = 'REACTIVACION';
+        changes.push('Ausencia reactivada');
+      }
+    }
+
+    if (changes.length === 0) {
+      return current;
+    }
+
+    const historyEntry: AusenciaEditHistoryItem = {
+      id: `ah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      accion,
+      legajo: actor.legajo,
+      nombre: actor.nombre,
+      fechaHora: nowIso,
+      detalle: changes.join(' • '),
+    };
+
+    const updatedRecord: AusenciaModulo = {
+      ...current,
+      agenteAusenteId: nextAgenteId,
+      agente_ausente_id: nextAgenteNumId,
+      agenteAusenteLegajo: nextAgenteLegajo,
+      agenteAusenteNombre: nextAgenteNombre,
+      observacion: nextObs,
+      estado: nextEstado,
+      actualizadoPorLegajo: actor.legajo,
+      actualizadoPorNombre: actor.nombre,
+      historialEdiciones: [...(current.historialEdiciones || []), historyEntry],
+      updatedAt: nowIso,
+    };
+
+    if (this.ausenciasStorageMode === 'supabase' && current.ausencia_id) {
+      const { error } = await supabase
+        .from('ausencias_modulos')
+        .update({
+          agente_ausente_id: nextAgenteNumId,
+          agente_ausente_legajo: nextAgenteLegajo,
+          agente_ausente_nombre: nextAgenteNombre,
+          observacion: nextObs || null,
+          estado: nextEstado,
+          actualizado_por_legajo: actor.legajo,
+          actualizado_por_nombre: actor.nombre,
+          historial_ediciones: updatedRecord.historialEdiciones,
+          updated_at: nowIso,
+        })
+        .eq('ausencia_id', current.ausencia_id);
+
+      if (error) {
+        throw new Error(error.message || 'Error actualizando ausencia en Supabase.');
+      }
+    } else {
+      await setDoc(doc(db, 'system_settings', updatedRecord.id), updatedRecord, { merge: true });
+    }
+
+    this.ausenciasModulos[idx] = updatedRecord;
+    this.notifyListeners();
+    return updatedRecord;
+  }
+
+  public checkRespaldoAusencia(params: {
+    fecha: string;
+    cargoId: string;
+    agenteAusenteId: string;
+    agenteAusenteLegajo?: string;
+  }): RespaldoAusencia {
+    const fechaTarget = normalizeSisoDate(params.fecha) || params.fecha;
+    const agent =
+      this.agents.find((a) => a.id === params.agenteAusenteId) ||
+      this.agents.find(
+        (a) =>
+          params.agenteAusenteLegajo &&
+          String(a.employeeNumber || a.legajo || '').trim() === params.agenteAusenteLegajo.trim()
+      );
+
+    const legajoLower = String(
+      agent?.employeeNumber || agent?.legajo || params.agenteAusenteLegajo || ''
+    )
+      .trim()
+      .toLowerCase();
+    const dniDigits = String(agent?.dni || '').replace(/\D/g, '');
+
+    // 1. Verificar SISO vigente en esa fecha
+    const matchingSiso = this.sisoLicenses.filter((s) => {
+      const sLegajo = String(s.nro_empleado ?? s.nroEmpleado ?? '').trim().toLowerCase();
+      const sDni = String(s.dni || '').replace(/\D/g, '');
+      const matchesAgent =
+        (legajoLower && sLegajo === legajoLower) || (dniDigits && sDni === dniDigits);
+      if (!matchesAgent) return false;
+      const normFrom = normalizeSisoDate(String(s.desde || s.fecha_desde || ''));
+      const normTo = normalizeSisoDate(String(s.hasta || s.fecha_hasta || ''));
+      return Boolean(normFrom && normTo && normFrom <= fechaTarget && normTo >= fechaTarget);
+    });
+
+    if (matchingSiso.length > 0) {
+      // Priorizar si hay uno JUSTIFICADO
+      const bestSiso =
+        matchingSiso.find((s) => (s.justifica || '').toUpperCase().includes('JUSTIFICADO')) ||
+        matchingSiso[0];
+      const normFrom = normalizeSisoDate(String(bestSiso.desde || bestSiso.fecha_desde || ''));
+      const normTo = normalizeSisoDate(String(bestSiso.hasta || bestSiso.fecha_hasta || ''));
+      const code = String(bestSiso.codLicencia || bestSiso.cod_licencia || '').trim();
+      const tipo = String(bestSiso.tipo || '').trim();
+      return {
+        estado: 'SISO',
+        titulo: `Licencia SISO (${bestSiso.justifica || 'Registrada'})`,
+        detalle: `${[code, tipo].filter(Boolean).join(' - ')} • Vigente ${formatDMY(normFrom)} al ${formatDMY(normTo)}`,
+        sisoId: bestSiso.id,
+        sisoJustifica: bestSiso.justifica,
+        dateFrom: normFrom,
+        dateTo: normTo,
+      };
+    }
+
+    // 2. Verificar Solicitud de Licencia vigente en esa fecha
+    const puesto = this.puestos.find((p) => p.cargoId === params.cargoId);
+    const matchingReqs = this.requests.filter((r) => {
+      if (r.status === 'Eliminada' || r.status === 'Rechazada') return false;
+      const rLegajo = String(r.employeeNumber || '').trim().toLowerCase();
+      const rDni = String(r.agentDni || '').replace(/\D/g, '');
+      const matchesAgent =
+        (legajoLower && rLegajo === legajoLower) || (dniDigits && rDni === dniDigits);
+      if (!matchesAgent) return false;
+      const normFrom = normalizeSisoDate(r.dateFrom);
+      const normTo = normalizeSisoDate(r.dateTo);
+      return Boolean(normFrom && normTo && normFrom <= fechaTarget && normTo >= fechaTarget);
+    });
+
+    if (matchingReqs.length > 0) {
+      const coversCargo = (req: LicenseRequest): boolean => {
+        const sel = (req.postsSelection || 'ALL').trim();
+        if (sel === 'ALL' || sel === '') return true;
+        const tokens = sel.split(',').map((t) => t.trim());
+        if (puesto) {
+          if (tokens.includes(puesto.id)) return true;
+          if (puesto.puesto_id !== undefined && tokens.includes(String(puesto.puesto_id))) return true;
+        }
+        return tokens.includes(params.cargoId);
+      };
+
+      const reqCovering = matchingReqs.find(coversCargo);
+      if (reqCovering) {
+        const isPending = reqCovering.status === 'Pendiente';
+        return {
+          estado: isPending ? 'SOLICITUD_PENDIENTE' : 'SOLICITUD_CUBIERTA',
+          titulo: isPending
+            ? 'Solicitud Pendiente de Revisión'
+            : `Solicitud ${reqCovering.status}`,
+          detalle: `${reqCovering.licenseTypeCode} - ${reqCovering.licenseTypeName} (${reqCovering.id}) • ${formatDMY(reqCovering.dateFrom)} al ${formatDMY(reqCovering.dateTo)}`,
+          solicitudId: reqCovering.id,
+          solicitudStatus: reqCovering.status,
+          dateFrom: reqCovering.dateFrom,
+          dateTo: reqCovering.dateTo,
+        };
+      }
+
+      const otherReq = matchingReqs[0];
+      return {
+        estado: 'SOLICITUD_OTRO_CARGO',
+        titulo: 'Solicitud en Otro Cargo',
+        detalle: `Posee solicitud ${otherReq.status} (${otherReq.id}: ${otherReq.postDescription}) para esa fecha, pero no incluye este cargo.`,
+        solicitudId: otherReq.id,
+        solicitudStatus: otherReq.status,
+        dateFrom: otherReq.dateFrom,
+        dateTo: otherReq.dateTo,
+      };
+    }
+
+    return {
+      estado: 'SIN_RESPALDO',
+      titulo: 'Sin Licencia ni Solicitud',
+      detalle: 'No registra licencia en SISO ni solicitud interna para esta fecha.',
     };
   }
 }

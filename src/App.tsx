@@ -3,11 +3,12 @@ import { Navbar, ActiveTab } from './components/Navbar';
 import { SolicitarLicencia } from './components/SolicitarLicencia';
 import { MisSolicitudes } from './components/MisSolicitudes';
 import { NuevoAgente } from './components/NuevoAgente';
+import { PreceptoriaAusencias } from './components/PreceptoriaAusencias';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { dataService } from './services/dataService';
 import { authService } from './services/authService';
 import { SystemUser } from './types';
-import { Lock, Mail, School, ShieldCheck, ArrowLeft, AlertCircle } from 'lucide-react';
+import { Lock, Mail, School, ShieldCheck, ArrowLeft, AlertCircle, ClipboardCheck } from 'lucide-react';
 
 const isAdminPath = (pathname: string, hash: string): boolean => {
   const p = (pathname || '').toLowerCase();
@@ -34,10 +35,24 @@ const isNuevoAgentePath = (pathname: string, hash: string): boolean => {
   );
 };
 
-export default function App() {
-  const [viewMode, setViewMode] = useState<'public' | 'admin'>(() => 
-    typeof window !== 'undefined' && isAdminPath(window.location.pathname, window.location.hash) ? 'admin' : 'public'
+const isPreceptoriaPath = (pathname: string, hash: string): boolean => {
+  const p = (pathname || '').toLowerCase().replace(/\/+$/, '');
+  const h = (hash || '').toLowerCase();
+  return (
+    p === '/preceptoria' ||
+    p.startsWith('/preceptoria/') ||
+    h === '#preceptoria' ||
+    h === '#/preceptoria'
   );
+};
+
+export default function App() {
+  const [viewMode, setViewMode] = useState<'public' | 'admin' | 'preceptoria'>(() => {
+    if (typeof window === 'undefined') return 'public';
+    if (isAdminPath(window.location.pathname, window.location.hash)) return 'admin';
+    if (isPreceptoriaPath(window.location.pathname, window.location.hash)) return 'preceptoria';
+    return 'public';
+  });
   const [publicTab, setPublicTab] = useState<ActiveTab>(() =>
     typeof window !== 'undefined' && isNuevoAgentePath(window.location.pathname, window.location.hash)
       ? 'nuevo-agente'
@@ -67,8 +82,9 @@ export default function App() {
       const path = window.location.pathname;
       const hash = window.location.hash;
       const isAdm = isAdminPath(path, hash);
-      setViewMode(isAdm ? 'admin' : 'public');
-      if (!isAdm) {
+      const isPrec = isPreceptoriaPath(path, hash);
+      setViewMode(isAdm ? 'admin' : isPrec ? 'preceptoria' : 'public');
+      if (!isAdm && !isPrec) {
         if (isNuevoAgentePath(path, hash)) {
           setPublicTab('nuevo-agente');
         } else {
@@ -91,6 +107,13 @@ export default function App() {
       window.history.pushState(null, '', '/admin');
     }
     setViewMode('admin');
+  };
+
+  const navigateToPreceptoria = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', '/preceptoria');
+    }
+    setViewMode('preceptoria');
   };
 
   const navigateToPublic = () => {
@@ -155,6 +178,11 @@ export default function App() {
     setCurrentUser(null);
     navigateToPublic();
   };
+
+  // 0. PRECEPTORÍA DEDICATED PORTAL (/preceptoria)
+  if (viewMode === 'preceptoria') {
+    return <PreceptoriaAusencias onNavigateToPublic={navigateToPublic} />;
+  }
 
   // 1. PRIVATE ADMIN / DASHBOARD VIEW (/admin o /dashboard)
   if (viewMode === 'admin') {
@@ -326,8 +354,20 @@ export default function App() {
             </a>
           </p>
 
-          {/* Acceso discreto para administración */}
-          <div className="pt-2">
+          {/* Acceso discreto para Preceptoría y Administración */}
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5">
+            <a
+              href="/preceptoria"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToPreceptoria();
+              }}
+              className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-[#2B3E4C] transition-colors"
+              title="Acceso exclusivo para Jefe y Subjefe de Preceptores"
+            >
+              <ClipboardCheck className="w-3 h-3 text-slate-400" />
+              <span>Preceptoría — Parte de Ausencias (/preceptoria)</span>
+            </a>
             <a
               href="/admin"
               onClick={(e) => {

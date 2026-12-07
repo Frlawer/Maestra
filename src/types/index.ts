@@ -295,3 +295,82 @@ export interface LongLicenseItem {
   source: 'SISO' | 'Solicitud';
   status: LicenseStatus;
 }
+
+export type AusenciaSlotTipo =
+  | 'CLASE'
+  | 'EFI_CONTRATURNO'
+  | 'ARTICULACION'
+  | 'CARGO_INSTITUCIONAL';
+
+export interface AusenciaEditHistoryItem {
+  id: string;
+  accion: 'CREACION' | 'EDICION' | 'ANULACION' | 'REACTIVACION';
+  legajo: string;
+  nombre: string;
+  fechaHora: string; // ISO timestamp
+  detalle: string;
+}
+
+export interface AusenciaModulo {
+  id: string;
+  ausencia_id?: number;
+  fecha: string; // YYYY-MM-DD
+  diaSemana: DiaSemana;
+  cargoId: string;
+  cargo_id?: number;
+  horarioId?: string;
+  horario_id?: number | null;
+  horaIngreso: string; // HH:mm
+  horaSalida: string;  // HH:mm
+  moduloLabel: string;
+  tipoSlot: AusenciaSlotTipo;
+  turno: string;
+  agenteAusenteId: string;
+  agente_ausente_id?: number;
+  agenteAusenteLegajo: string;
+  agenteAusenteNombre: string;
+  observacion?: string;
+  estado: 'activa' | 'anulada';
+  registradoPorAgenteId?: string;
+  registrado_por_agente_id?: number | null;
+  registradoPorLegajo: string;
+  registradoPorNombre: string;
+  registradoPorCargo: string;
+  actualizadoPorLegajo?: string;
+  actualizadoPorNombre?: string;
+  historialEdiciones: AusenciaEditHistoryItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PreceptoriaSession {
+  agenteId: string;
+  agente_id?: number;
+  legajo: string;
+  dni: string;
+  fullName: string;
+  cargoId: string;
+  cargoDescripcion: 'Jefe de Preceptores' | 'Subjefe de Preceptores';
+  turnoHabitual: string;
+  loggedInAt: string;
+}
+
+export type RespaldoAusenciaEstado =
+  | 'SISO'
+  | 'SOLICITUD_CUBIERTA'
+  | 'SOLICITUD_PENDIENTE'
+  | 'SOLICITUD_OTRO_CARGO'
+  | 'SIN_RESPALDO';
+
+export interface RespaldoAusencia {
+  estado: RespaldoAusenciaEstado;
+  titulo: string;
+  detalle: string;
+  sisoId?: string;
+  sisoJustifica?: string;
+  solicitudId?: string;
+  solicitudStatus?: LicenseStatus;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
