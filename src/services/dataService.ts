@@ -3482,6 +3482,28 @@ class DataService {
     };
   }
 
+  private dedupeAusenciasList(items: AusenciaModulo[]): AusenciaModulo[] {
+    const byId = new Map<string, AusenciaModulo>();
+    for (const item of items) {
+      byId.set(item.id, item);
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) =>
+        b.fecha.localeCompare(a.fecha) ||
+        a.horaIngreso.localeCompare(b.horaIngreso) ||
+        b.createdAt.localeCompare(a.createdAt)
+    );
+  }
+
+  private upsertAusenciaInMemory(record: AusenciaModulo) {
+    const idx = this.ausenciasModulos.findIndex((a) => a.id === record.id);
+    if (idx >= 0) {
+      this.ausenciasModulos[idx] = record;
+    } else {
+      this.ausenciasModulos = this.dedupeAusenciasList([record, ...this.ausenciasModulos]);
+    }
+  }
+
   private ensureAusenciasFirestoreListener() {
     if (this.ausenciasFirestoreUnsub) return;
     try {
@@ -3494,13 +3516,7 @@ class DataService {
               items.push(this.mapDbAusencia({ id: docSnap.id, ...docSnap.data() }));
             }
           });
-          items.sort(
-            (a, b) =>
-              b.fecha.localeCompare(a.fecha) ||
-              a.horaIngreso.localeCompare(b.horaIngreso) ||
-              b.createdAt.localeCompare(a.createdAt)
-          );
-          this.ausenciasModulos = items;
+          this.ausenciasModulos = this.dedupeAusenciasList(items);
           this.notifyListeners();
         },
         (err) => {
@@ -3523,7 +3539,9 @@ class DataService {
 
       if (!error && data) {
         this.ausenciasStorageMode = 'supabase';
-        this.ausenciasModulos = data.map((row: any) => this.mapDbAusencia(row));
+        this.ausenciasModulos = this.dedupeAusenciasList(
+          data.map((row: any) => this.mapDbAusencia(row))
+        );
         if (notify) this.notifyListeners();
         return;
       }
@@ -3543,13 +3561,7 @@ class DataService {
             items.push(this.mapDbAusencia({ id: docSnap.id, ...docSnap.data() }));
           }
         });
-        items.sort(
-          (a, b) =>
-            b.fecha.localeCompare(a.fecha) ||
-            a.horaIngreso.localeCompare(b.horaIngreso) ||
-            b.createdAt.localeCompare(a.createdAt)
-        );
-        this.ausenciasModulos = items;
+        this.ausenciasModulos = this.dedupeAusenciasList(items);
         this.ensureAusenciasFirestoreListener();
         if (notify) this.notifyListeners();
       } else if (error) {
@@ -3796,7 +3808,7 @@ class DataService {
 
         if (!error && ins) {
           const mapped = this.mapDbAusencia(ins);
-          this.ausenciasModulos.unshift(mapped);
+          this.upsertAusenciaInMemory(mapped);
           createdRecords.push(mapped);
           continue;
         }
@@ -3817,7 +3829,7 @@ class DataService {
 
       // Firestore persistence fallback
       await setDoc(doc(db, 'system_settings', baseRecord.id), baseRecord);
-      this.ausenciasModulos.unshift(baseRecord);
+      this.upsertAusenciaInMemory(baseRecord);
       createdRecords.push(baseRecord);
     }
 
@@ -3943,7 +3955,7 @@ class DataService {
       await setDoc(doc(db, 'system_settings', updatedRecord.id), updatedRecord, { merge: true });
     }
 
-    this.ausenciasModulos[idx] = updatedRecord;
+    this.upsertAusenciaInMemory(updatedRecord);
     this.notifyListeners();
     return updatedRecord;
   }
