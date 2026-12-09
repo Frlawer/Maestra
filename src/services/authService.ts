@@ -1,107 +1,158 @@
 import { SystemUser, UserRole } from '../types';
-import { collection, doc, getDocs, setDoc, deleteDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import { supabase } from './supabaseClient';
 
-const STORAGE_KEY_AUTH_USER = 'cpem_auth_current_user_v1';
-const STORAGE_KEY_USERS_LIST = 'cpem_system_users_v1';
+const LEGACY_KEYS = ['cpem_auth_current_user_v1', 'cpem_system_users_v1'];
 
-export const INITIAL_SYSTEM_USERS: (SystemUser & { passwordHash: string })[] = [
-  {
-    id: '1',
-    email: 'cpem25oficial@gmail.com',
-    displayName: 'Superadmin CPEM 25',
-    role: 'superadmin',
-    active: true,
-    createdAt: '2026-01-01T08:00:00.000Z',
-    passwordHash: '123123',
-  },
-];
+function cleanLegacyLocalStorage() {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  for (const key of LEGACY_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+function mapDbUser(row: any): SystemUser {
+  return {
+    id: String(row.user_id ?? row.id ?? row.auth_uid ?? ''),
+    email: String(row.email || '').trim().toLowerCase(),
+    displayName: String(row.displayName || row.displayname || row.email || 'Usuario'),
+    role: (row.role || 'visitante') as UserRole,
+    active: row.active !== false,
+    createdAt: row.createdAt || row.createdat || new Date().toISOString(),
+    lastLogin: row.lastLogin || row.lastlogin || undefined,
+  };
+}
 
 class AuthService {
   private currentUser: SystemUser | null = null;
-  private users: (SystemUser & { passwordHash: string })[] = [];
+  private users: SystemUser[] = [];
+  private listeners: Set<() => void> = new Set();
+  private initPromise: Promise<SystemUser | null> | null = null;
+  private authSubscriptionInitialized = false;
 
   constructor() {
-    this.loadUsers();
-    this.loadSession();
-    this.syncUsersWithFirestore();
+    cleanLegacyLocalStorage();
   }
 
-  private async syncUsersWithFirestore() {
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notifyListeners() {
+    this.listeners.forEach((l) => {
+      try {
+        l();
+      } catch (err) {
+        console.warn('Auth listener error:', err);
+      }
+    });
+  }
+
+  private attachAuthListener() {
+    if (this.authSubscriptionInitialized) return;
+    this.authSubscriptionInitialized = true;
+
+    supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session?.user) {
+        this.currentUser = null;
+        this.notifyListeners();
+        return;
+      }
+
+      // Synchronize profile in background when auth session updates
+      this.resolveSessionUser(session.user.id, session.user.email || '').then((resolved) => {
+        this.currentUser = resolved;
+        if (resolved?.role === 'superadmin') {
+          this.refreshUsersFromSupabase().catch(() => {});
+        }
+        this.notifyListeners();
+      });
+    });
+  }
+
+  private async resolveSessionUser(authUid: string, email: string): Promise<SystemUser | null> {
+    if (!authUid && !email) return null;
+
+    // 1. Prefer SECURITY DEFINER RPC that links auth_uid and returns profile atomically
     try {
-      const snap = await getDocs(collection(db, 'users'));
-      if (!snap.empty) {
-        snap.forEach((d) => {
-          const u = d.data() as SystemUser & { passwordHash?: string };
-          const idx = this.users.findIndex((local) => local.id === u.id || local.email.toLowerCase() === u.email.toLowerCase());
-          if (idx >= 0) {
-            this.users[idx] = { ...this.users[idx], ...u };
-          } else {
-            this.users.push({
-              ...u,
-              passwordHash: u.passwordHash || '123123',
-            });
+      const { data: rpcData, error: rpcError } = await supabase.rpc('get_my_user_profile');
+      if (!rpcError && rpcData) {
+        const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        if (row) {
+          const mapped = mapDbUser(row);
+          if (!mapped.active) return null;
+          return mapped;
+        }
+      }
+    } catch {
+      // Fallback to direct query if RPC isn't deployed yet
+    }
+
+    // 2. Direct table lookup (by auth_uid first, then email)
+    if (authUid) {
+      const { data: byUid } = await supabase
+        .from('users')
+        .select('*')
+        .eq('auth_uid', authUid)
+        .maybeSingle();
+      if (byUid) {
+        const mapped = mapDbUser(byUid);
+        return mapped.active ? mapped : null;
+      }
+    }
+
+    if (email) {
+      const { data: byEmail } = await supabase
+        .from('users')
+        .select('*')
+        .ilike('email', email.trim())
+        .maybeSingle();
+      if (byEmail) {
+        const mapped = mapDbUser(byEmail);
+        return mapped.active ? mapped : null;
+      }
+    }
+
+    return null;
+  }
+
+  public async initialize(): Promise<SystemUser | null> {
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      this.attachAuthListener();
+      try {
+        const { data } = await supabase.auth.getSession();
+        const sessionUser = data?.session?.user;
+        if (sessionUser) {
+          const resolved = await this.resolveSessionUser(
+            sessionUser.id,
+            sessionUser.email || ''
+          );
+          this.currentUser = resolved;
+          if (!resolved) {
+            await supabase.auth.signOut().catch(() => {});
+          } else if (resolved.role === 'superadmin') {
+            await this.refreshUsersFromSupabase();
           }
-        });
-        // Garantizar que superadmin tenga la clave actualizada 123123
-        const superIdx = this.users.findIndex(u => u.email.toLowerCase() === 'cpem25oficial@gmail.com');
-        if (superIdx >= 0) {
-          this.users[superIdx].passwordHash = '123123';
-          this.users[superIdx].active = true;
-          this.users[superIdx].role = 'superadmin';
+        } else {
+          this.currentUser = null;
         }
-        this.saveUsers();
-      } else {
-        // Seed default superadmin in Firestore
-        const superadmin = INITIAL_SYSTEM_USERS[0];
-        setDoc(doc(db, 'users', superadmin.id), superadmin).catch(() => {});
+      } catch (err) {
+        console.warn('Error initializing Supabase Auth session:', err);
+        this.currentUser = null;
       }
-    } catch (e) {
-      console.warn('Firestore users sync notice:', e);
-    }
-  }
+      this.notifyListeners();
+      return this.currentUser;
+    })();
 
-  private loadUsers() {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_USERS_LIST);
-      if (stored) {
-        const parsed: (SystemUser & { passwordHash: string })[] = JSON.parse(stored);
-        // Quitar usuarios de ejemplo
-        const filtered = Array.isArray(parsed) 
-          ? parsed.filter(u => u.email !== 'secretaria@cpem.edu.ar' && u.email !== 'personal@cpem.edu.ar' && u.email !== 'visitante@cpem.edu.ar')
-          : [];
-        // Garantizar que superadmin exista
-        if (!filtered.some(u => u.email === 'cpem25oficial@gmail.com')) {
-          filtered.unshift(INITIAL_SYSTEM_USERS[0]);
-        }
-        this.users = filtered;
-        this.saveUsers();
-      } else {
-        this.users = [...INITIAL_SYSTEM_USERS];
-        this.saveUsers();
-      }
-    } catch {
-      this.users = [...INITIAL_SYSTEM_USERS];
-    }
-  }
-
-  private saveUsers() {
-    try {
-      localStorage.setItem(STORAGE_KEY_USERS_LIST, JSON.stringify(this.users));
-    } catch (e) {
-      console.warn('Could not save users to storage:', e);
-    }
-  }
-
-  private loadSession() {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_AUTH_USER);
-      if (stored) {
-        this.currentUser = JSON.parse(stored);
-      }
-    } catch {
-      this.currentUser = null;
-    }
+    return this.initPromise;
   }
 
   public getCurrentUser(): SystemUser | null {
@@ -121,95 +172,157 @@ class AuthService {
     return this.currentUser.role === 'admin' || this.currentUser.role === 'superadmin';
   }
 
+  public isVisitante(): boolean {
+    return this.currentUser?.role === 'visitante' && this.currentUser.active;
+  }
+
   public canManageUsers(): boolean {
     return this.isSuperadmin();
   }
 
-  public login(email: string, password: string): { success: boolean; error?: string; user?: SystemUser } {
-    const trimmedEmail = email.trim().toLowerCase();
-    const trimmedPass = password.trim();
-
-    if (!trimmedEmail || !trimmedPass) {
-      return { success: false, error: 'Por favor ingrese su usuario/email y contraseña.' };
-    }
-
-    const found = this.users.find(
-      (u) => u.email.toLowerCase() === trimmedEmail && u.passwordHash === trimmedPass
-    );
-
-    if (!found) {
-      return { success: false, error: 'Credenciales inválidas. Verifique su email y contraseña.' };
-    }
-
-    if (!found.active) {
-      return { success: false, error: 'El usuario se encuentra desactivado. Comuníquese con la Dirección.' };
-    }
-
-    const sessionUser: SystemUser = {
-      id: found.id,
-      email: found.email,
-      displayName: found.displayName,
-      role: found.role,
-      active: found.active,
-      createdAt: found.createdAt,
-      lastLogin: new Date().toISOString(),
-    };
-
-    this.currentUser = sessionUser;
+  public async getAccessToken(): Promise<string | null> {
     try {
-      localStorage.setItem(STORAGE_KEY_AUTH_USER, JSON.stringify(sessionUser));
-    } catch (e) {
-      console.warn('Session save failed:', e);
+      const { data } = await supabase.auth.getSession();
+      return data?.session?.access_token || null;
+    } catch {
+      return null;
     }
-
-    return { success: true, user: sessionUser };
   }
 
-  public logout() {
+  public async login(
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string; user?: SystemUser }> {
+    const trimmedEmail = (email || '').trim().toLowerCase();
+    const trimmedPass = password || '';
+
+    if (!trimmedEmail || !trimmedPass.trim()) {
+      return { success: false, error: 'Por favor ingrese su correo electrónico y contraseña.' };
+    }
+
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: trimmedEmail,
+        password: trimmedPass,
+      });
+
+      if (error || !data?.user) {
+        return {
+          success: false,
+          error:
+            error?.message === 'Invalid login credentials'
+              ? 'Credenciales inválidas. Verifique su email y contraseña.'
+              : error?.message || 'No se pudo iniciar sesión en el sistema.',
+        };
+      }
+
+      const resolved = await this.resolveSessionUser(data.user.id, data.user.email || trimmedEmail);
+      if (!resolved) {
+        await supabase.auth.signOut().catch(() => {});
+        this.currentUser = null;
+        this.notifyListeners();
+        return {
+          success: false,
+          error:
+            'Su cuenta no tiene un perfil administrativo habilitado o se encuentra desactivada en el sistema.',
+        };
+      }
+
+      this.currentUser = {
+        ...resolved,
+        lastLogin: new Date().toISOString(),
+      };
+      if (resolved.role === 'superadmin') {
+        await this.refreshUsersFromSupabase();
+      }
+      this.notifyListeners();
+
+      return { success: true, user: this.currentUser };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Error inesperado al validar credenciales.',
+      };
+    }
+  }
+
+  public async logout(): Promise<void> {
     this.currentUser = null;
+    this.users = [];
+    cleanLegacyLocalStorage();
     try {
-      localStorage.removeItem(STORAGE_KEY_AUTH_USER);
+      await supabase.auth.signOut();
     } catch (e) {
-      console.warn('Session remove failed:', e);
+      console.warn('Supabase signOut error:', e);
     }
+    this.notifyListeners();
   }
 
-  // Users management (Superadmin only)
+  // Users management (Superadmin only via public.users + RLS)
   public getUsers(): SystemUser[] {
-    return this.users.map(({ passwordHash, ...user }) => user);
+    return this.users;
   }
 
-  public createUser(userData: { email: string; displayName: string; role: UserRole; password: string }): SystemUser {
+  public async refreshUsersFromSupabase(): Promise<SystemUser[]> {
+    if (!this.isSuperadmin()) {
+      return [];
+    }
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .order('user_id', { ascending: true });
+      if (!error && Array.isArray(data)) {
+        this.users = data.map(mapDbUser);
+        this.notifyListeners();
+      }
+    } catch (err) {
+      console.warn('Could not refresh users from Supabase:', err);
+    }
+    return this.users;
+  }
+
+  public async createUser(userData: {
+    email: string;
+    displayName: string;
+    role: UserRole;
+  }): Promise<SystemUser> {
     if (!this.isSuperadmin()) {
       throw new Error('Solo el rol Superadmin tiene permisos para crear usuarios.');
     }
 
-    const exists = this.users.some((u) => u.email.toLowerCase() === userData.email.trim().toLowerCase());
-    if (exists) {
+    const cleanEmail = userData.email.trim().toLowerCase();
+    const cleanName = userData.displayName.trim();
+    if (!cleanEmail || !cleanName) {
+      throw new Error('El email y el nombre son obligatorios.');
+    }
+
+    if (this.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
       throw new Error('Ya existe un usuario registrado con ese email.');
     }
 
-    const newUser: SystemUser & { passwordHash: string } = {
-      id: 'user-' + Date.now(),
-      email: userData.email.trim().toLowerCase(),
-      displayName: userData.displayName.trim(),
-      role: userData.role,
-      active: true,
-      createdAt: new Date().toISOString(),
-      passwordHash: userData.password.trim() || 'cpem2026',
-    };
+    const { data, error } = await supabase
+      .from('users')
+      .insert({
+        email: cleanEmail,
+        displayname: cleanName,
+        role: userData.role,
+        active: true,
+      })
+      .select('*')
+      .single();
 
-    this.users.push(newUser);
-    this.saveUsers();
+    if (error || !data) {
+      throw new Error(error?.message || 'No se pudo registrar el usuario en la base de datos.');
+    }
 
-    const { passwordHash, ...safeUser } = newUser;
-    setDoc(doc(db, 'users', newUser.id), safeUser).catch((e) =>
-      console.warn('Firestore createUser sync failed:', e)
-    );
-    return safeUser;
+    const created = mapDbUser(data);
+    this.users = [...this.users, created];
+    this.notifyListeners();
+    return created;
   }
 
-  public updateUser(userId: string, updates: Partial<SystemUser> & { password?: string }): SystemUser {
+  public async updateUser(userId: string, updates: Partial<SystemUser>): Promise<SystemUser> {
     if (!this.isSuperadmin()) {
       throw new Error('Solo el rol Superadmin tiene permisos para editar usuarios.');
     }
@@ -219,23 +332,30 @@ class AuthService {
       throw new Error('Usuario no encontrado.');
     }
 
-    const current = this.users[index];
-    this.users[index] = {
-      ...current,
-      ...updates,
-      passwordHash: updates.password ? updates.password.trim() : current.passwordHash,
-    };
+    const payload: Record<string, any> = {};
+    if (updates.displayName !== undefined) payload.displayname = updates.displayName.trim();
+    if (updates.role !== undefined) payload.role = updates.role;
+    if (updates.active !== undefined) payload.active = updates.active;
 
-    this.saveUsers();
+    const numericId = Number(userId);
+    let query = supabase.from('users').update(payload);
+    query = Number.isFinite(numericId) ? query.eq('user_id', numericId) : query.eq('email', this.users[index].email);
 
-    const { passwordHash, ...safeUser } = this.users[index];
-    setDoc(doc(db, 'users', userId), safeUser, { merge: true }).catch((e) =>
-      console.warn('Firestore updateUser sync failed:', e)
-    );
-    return safeUser;
+    const { data, error } = await query.select('*').single();
+    if (error || !data) {
+      throw new Error(error?.message || 'No se pudo actualizar el usuario en la base de datos.');
+    }
+
+    const updated = mapDbUser(data);
+    this.users[index] = updated;
+    if (this.currentUser?.id === userId) {
+      this.currentUser = updated;
+    }
+    this.notifyListeners();
+    return updated;
   }
 
-  public deleteUser(userId: string) {
+  public async deleteUser(userId: string): Promise<void> {
     if (!this.isSuperadmin()) {
       throw new Error('Solo el rol Superadmin tiene permisos para eliminar usuarios.');
     }
@@ -244,11 +364,22 @@ class AuthService {
       throw new Error('No es posible eliminar su propio usuario activo.');
     }
 
+    const target = this.users.find((u) => u.id === userId);
+    if (!target) {
+      throw new Error('Usuario no encontrado.');
+    }
+
+    const numericId = Number(userId);
+    let query = supabase.from('users').delete();
+    query = Number.isFinite(numericId) ? query.eq('user_id', numericId) : query.eq('email', target.email);
+
+    const { error } = await query;
+    if (error) {
+      throw new Error(error.message || 'No se pudo eliminar el usuario en la base de datos.');
+    }
+
     this.users = this.users.filter((u) => u.id !== userId);
-    this.saveUsers();
-    deleteDoc(doc(db, 'users', userId)).catch((e) =>
-      console.warn('Firestore deleteUser sync failed:', e)
-    );
+    this.notifyListeners();
   }
 }
 

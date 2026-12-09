@@ -21,10 +21,11 @@ import {
   UserPlus
 } from 'lucide-react';
 import { Agent, AssignedPost, LicenseType, LicenseRequest } from '../types';
-import { dataService, calculateDaysBetween, formatYMD, formatDMY } from '../services/dataService';
+import { dataService, calculateDaysBetween, formatYMD, formatDMY, generateLicenseRequestCode } from '../services/dataService';
 import { 
   uploadFileToDrive, 
-  FOLDER_FIRMAS_ID
+  FOLDER_FIRMAS_ID,
+  FOLDER_CONSTANCIAS_ID
 } from '../services/googleDriveService';
 import { SignatureCanvas } from './SignatureCanvas';
 
@@ -79,6 +80,7 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
   // Confirmation Modal
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedRequest, setSubmittedRequest] = useState<LicenseRequest | null>(null);
 
   // Load license types
@@ -247,10 +249,73 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
     if (!selectedType) {
       errors.licenseType = 'Debe seleccionar un tipo de licencia reglamentario.';
     } else {
-      // 7. Reglas de la licencia
+      // 7. Reglas de la licencia (consecutivos, tope mensual, tope anual y usos por año)
       const totalDays = calculateDaysBetween(dateFrom, dateTo);
-      if (selectedType.maxConsecutiveDays && totalDays > selectedType.maxConsecutiveDays) {
-        errors.rules = `El tipo de licencia seleccionado (${selectedType.code}) permite hasta un máximo de ${selectedType.maxConsecutiveDays} días consecutivos por solicitud (solicitados: ${totalDays} días).`;
+      if (!selectedType.sinLimite) {
+        if (selectedType.maxConsecutiveDays && totalDays > selectedType.maxConsecutiveDays) {
+          errors.rules = `El tipo de licencia seleccionado (${selectedType.code}) permite hasta un máximo de ${selectedType.maxConsecutiveDays} días consecutivos por solicitud (solicitados: ${totalDays} días).`;
+        } else if (currentAgent && dateFrom) {
+          const targetYear = dateFrom.slice(0, 4);
+          const targetMonth = dateFrom.slice(0, 7);
+          const agentEmp = (currentAgent.employeeNumber || '').trim().toLowerCase();
+          const agentDniDigits = (currentAgent.dni || '').replace(/\D/g, '');
+
+          const agentReqsSameType = dataService.getRequests().filter((r) => {
+            if (r.status === 'Rechazada' || r.status === 'Eliminada') return false;
+            const sameAgent =
+              (agentEmp && (r.employeeNumber || '').trim().toLowerCase() === agentEmp) ||
+              (agentDniDigits && (r.agentDni || '').replace(/\D/g, '') === agentDniDigits);
+            if (!sameAgent) return false;
+            return (
+              r.licenseTypeId === selectedType.id ||
+              (selectedType.code && r.licenseTypeCode.toLowerCase() === selectedType.code.toLowerCase())
+            );
+          });
+
+          // Tope mensual (diasMensuales)
+          if (selectedType.diasMensuales && selectedType.diasMensuales > 0) {
+            const usedMonthDays = agentReqsSameType
+              .filter((r) => r.dateFrom && r.dateFrom.startsWith(targetMonth))
+              .reduce((acc, r) => acc + calculateDaysBetween(r.dateFrom, r.dateTo), 0);
+
+            if (usedMonthDays + totalDays > selectedType.diasMensuales) {
+              errors.rules = `Excede el tope mensual de ${selectedType.diasMensuales} días para ${selectedType.code} en ${targetMonth} (acumulados: ${usedMonthDays} días, solicitados: ${totalDays} días).`;
+            }
+          }
+
+          // Tope anual de días (diasTotales / maxDaysPerYear)
+          const annualLimit = selectedType.diasTotales ?? selectedType.maxDaysPerYear;
+          if (!errors.rules && annualLimit && annualLimit > 0) {
+            const usedReqYearDays = agentReqsSameType
+              .filter((r) => r.dateFrom && r.dateFrom.startsWith(targetYear))
+              .reduce((acc, r) => acc + calculateDaysBetween(r.dateFrom, r.dateTo), 0);
+
+            const matchingSisoDays = dataService.getSisoLicenses().filter((s) => {
+              const sEmp = String(s.nroEmpleado || s.nro_empleado || '').trim().toLowerCase();
+              const sDni = String(s.dni || '').replace(/\D/g, '');
+              const sameAgent = (agentEmp && sEmp === agentEmp) || (agentDniDigits && sDni === agentDniDigits);
+              if (!sameAgent) return false;
+              const sYear = String(s.desde || s.fecha_desde || '').slice(0, 4);
+              const sCod = String(s.codLicencia || s.cod_licencia || '').trim().toLowerCase();
+              return sYear === targetYear && selectedType.code && sCod === selectedType.code.toLowerCase();
+            }).reduce((acc, s) => acc + (Number(s.dias) || 0), 0);
+
+            const usedYearDays = usedReqYearDays + matchingSisoDays;
+            if (usedYearDays + totalDays > annualLimit) {
+              errors.rules = `Excede el cupo anual de ${annualLimit} días para ${selectedType.code} en ${targetYear} (utilizados: ${usedYearDays} días, solicitados: ${totalDays} días).`;
+            }
+          }
+
+          // Tope de cantidad de usos por año (maxUsagePerYear)
+          if (!errors.rules && selectedType.maxUsagePerYear && selectedType.maxUsagePerYear > 0) {
+            const usedCount = agentReqsSameType.filter(
+              (r) => r.dateFrom && r.dateFrom.startsWith(targetYear)
+            ).length;
+            if (usedCount + 1 > selectedType.maxUsagePerYear) {
+              errors.rules = `Alcanzó el máximo de ${selectedType.maxUsagePerYear} usos anuales permitidos para ${selectedType.code} en ${targetYear} (registrados: ${usedCount}).`;
+            }
+          }
+        }
       }
 
       // 8. Obligaciones: cantidad de obligaciones que afectan a la licencia (entre 1 y 6)
@@ -271,6 +336,7 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
   const handleOpenConfirmation = (e: React.FormEvent) => {
     e.preventDefault();
     if (validateForm()) {
+      setSubmitError(null);
       setShowConfirmModal(true);
     } else {
       // Scroll to first error
@@ -285,6 +351,7 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
     if (!currentAgent || !selectedType || !signatureDataUrl) return;
 
     setIsSubmitting(true);
+    setSubmitError(null);
     setUploadProgressText('Procesando solicitud institucional...');
 
     try {
@@ -303,11 +370,11 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
         obligacionesDetalle.trim() ? ` (${obligacionesDetalle.trim()})` : ''
       }`;
 
-      // 1. Generar ID oficial del trámite
-      const reqId = 'SOL-' + new Date().getFullYear() + '-' + Math.floor(100 + Math.random() * 900);
+      // 1. Generar ID oficial del trámite sin colisiones
+      const reqId = generateLicenseRequestCode();
       const signatureFileName = `${currentAgent.dni}_${reqId}.png`;
 
-      // 2. Subir firma digital DIRECTAMENTE a Google Drive (Carpeta Firmas 1fK_xLbkg...)
+      // 2. Subir firma digital a Google Drive (Carpeta Firmas)
       setUploadProgressText(`Guardando firma digital en Google Drive (${signatureFileName})...`);
       let driveRes = null;
       try {
@@ -320,7 +387,23 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
         console.warn('Aviso al subir firma a Drive:', uploadErr);
       }
 
-      // 3. Crear solicitud con el enlace oficial de Google Drive
+      // 2b. Si el agente adjuntó comprobante preliminar, subirlo a Google Drive (Carpeta Constancias)
+      let justDriveRes = null;
+      if (justificationFile?.dataUrl) {
+        const justFileName = `${currentAgent.dni}_${reqId}_${justificationFile.name}`;
+        setUploadProgressText(`Subiendo comprobante adjunto a Google Drive (${justificationFile.name})...`);
+        try {
+          justDriveRes = await uploadFileToDrive({
+            name: justFileName,
+            dataUrl: justificationFile.dataUrl,
+            folderId: FOLDER_CONSTANCIAS_ID,
+          });
+        } catch (uploadErr) {
+          console.warn('Aviso al subir comprobante preliminar a Drive:', uploadErr);
+        }
+      }
+
+      // 3. Crear solicitud con firma y adjunto preliminar (si existe)
       setUploadProgressText('Registrando solicitud institucional...');
       const newReq = await dataService.createLicenseRequest({
         id: reqId,
@@ -342,13 +425,17 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
         signatureDataUrl: driveRes?.webViewLink || signatureDataUrl,
         signatureDriveUrl: driveRes?.webViewLink,
         signatureDriveFileId: driveRes?.fileId,
+        justificationName: justificationFile?.name,
+        justificationDataUrl: justDriveRes?.webViewLink || justificationFile?.dataUrl,
+        justificationDriveUrl: justDriveRes?.webViewLink,
+        justificationDriveFileId: justDriveRes?.fileId,
       });
 
       setSubmittedRequest(newReq);
       setShowConfirmModal(false);
     } catch (err: any) {
       console.error('Submission error:', err);
-      alert(err.message || 'Ocurrió un error al registrar la solicitud. Por favor intente nuevamente.');
+      setSubmitError(err?.message || 'Ocurrió un error al registrar la solicitud. Por favor intente nuevamente.');
     } finally {
       setIsSubmitting(false);
       setUploadProgressText(null);
@@ -1131,9 +1218,16 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
             )}
 
             {uploadProgressText && (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center gap-2 text-xs text-blue-900 animate-pulse">
+              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center gap-2 text-xs text-blue-900">
                 <span className="animate-spin inline-block w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full shrink-0" />
                 <span className="font-semibold">{uploadProgressText}</span>
+              </div>
+            )}
+
+            {submitError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-red-700">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{submitError}</span>
               </div>
             )}
 

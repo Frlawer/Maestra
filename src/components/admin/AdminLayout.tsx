@@ -44,7 +44,7 @@ import { AusenciasDiariasModule } from './AusenciasDiariasModule';
 
 interface AdminLayoutProps {
   onSwitchToPublicPortal: () => void;
-  onLogout: () => void;
+  onLogout: () => Promise<void> | void;
 }
 
 export type AdminTab = 
@@ -491,7 +491,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                   <Maximize2 className="w-3.5 h-3.5 text-emerald-600" />
                   <span className="flex items-center gap-1.5">
                     <span>Pantalla Máxima</span>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   </span>
                 </>
               )}
@@ -559,7 +559,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
           {activeTab === 'articulaciones' && <ArticulacionesModule />}
 
-          {activeTab === 'usuarios' && <UsuariosModule />}
+          {activeTab === 'usuarios' && isSuperadmin && <UsuariosModule />}
 
           {activeTab === 'archivos' && isSuperadmin && <SuperadminArchivosModule />}
         </div>

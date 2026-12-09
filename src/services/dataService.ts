@@ -1,7 +1,7 @@
 import { supabase } from './supabaseClient';
 import { authService } from './authService';
 import { db } from './firebase';
-import { collection, doc, getDoc, getDocs, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, where } from 'firebase/firestore';
 import {
   Agent,
   AreaDisciplinar,
@@ -348,6 +348,22 @@ export function formatDateTimeDMY(dateInput?: string | Date | null): string {
   return `${day}-${month}-${year} ${hours}:${mins} hs`;
 }
 
+export function generateLicenseRequestCode(date = new Date()): string {
+  const year = date.getFullYear();
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  const bytes = new Uint8Array(6);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < 6; i++) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+  } else {
+    suffix = Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X');
+  }
+  return `SOL-${year}-${suffix}`;
+}
+
 class DataService {
   private agents: Agent[] = [];
   private areas: AreaDisciplinar[] = [];
@@ -652,6 +668,8 @@ class DataService {
   }
 
   private mapDbLicenseType(t: any): LicenseType {
+    const tipoDiasNorm: 'habiles' | 'continuos' =
+      String(t.tipo_dias || '').toLowerCase().includes('contin') ? 'continuos' : 'habiles';
     return {
       id: `type-${t.tipo_licencia_id}`,
       tipo_licencia_id: t.tipo_licencia_id,
@@ -668,7 +686,9 @@ class DataService {
       diasTotales: t.max_dias_anio,
       maxConsecutiveDays: t.max_dias_seguidos,
       max_dias_seguidos: t.max_dias_seguidos,
-      diasMensuales: t.max_dias_seguidos,
+      diasMensuales: t.dias_mensuales ?? t.max_dias_seguidos,
+      tipoDias: tipoDiasNorm,
+      maxUsagePerYear: t.max_usos_anio ?? null,
       requiresJustification: Boolean(t.requiere_justificacion),
       requiere_justificacion: Boolean(t.requiere_justificacion),
       requiresObligations: t.requiere_obligaciones !== false,
@@ -895,7 +915,24 @@ class DataService {
 
   public async refreshSisoFromSupabase(): Promise<void> {
     try {
-      const { data: dbSiso, error } = await this.fetchAllRows('siso_licencias', 'siso_id', false);
+      const [{ data: dbSiso, error }, importsRes] = await Promise.all([
+        this.fetchAllRows('siso_licencias', 'siso_id', false),
+        supabase.from('siso_imports').select('*').order('fecha', { ascending: false }).limit(50),
+      ]);
+
+      if (!importsRes.error && importsRes.data) {
+        this.sisoImports = importsRes.data.map((imp: any) => ({
+          id: imp.import_code || `imp-${imp.siso_import_id}`,
+          fecha: imp.fecha || imp.created_at || new Date().toISOString(),
+          nombreArchivo: imp.nombre_archivo || 'Importación SISO',
+          cantidadDetectados: Number(imp.cantidad_detectados || 0),
+          registrosNuevos: Number(imp.registros_nuevos || 0),
+          registrosActualizados: Number(imp.registros_actualizados || 0),
+          usuario: imp.usuario || 'admin@cpem.edu.ar',
+          errores: Array.isArray(imp.errores) ? imp.errores : [],
+        }));
+      }
+
       if (error) {
         console.warn('Error fetching siso_licencias from Supabase:', error.message);
         return;
@@ -937,7 +974,8 @@ class DataService {
             matriculaMedicoInterviniente: s.matricula_medico_interviniente,
             establecimientos_o_sector: s.establecimientos_o_sector,
             establecimientosOSector: s.establecimientos_o_sector,
-            fechaImportacion: s.created_at || new Date().toISOString(),
+            fechaImportacion: s.updated_at || s.created_at || undefined,
+            created_at: s.created_at || undefined,
             importId: 'import-supabase',
           });
         }
@@ -1002,15 +1040,32 @@ class DataService {
 
   public async refreshRequestsFromSupabase(notify = true) {
     try {
-      const { data: dbReqs, error } = await this.fetchAllRows(
-        'solicitud_licencias',
-        'solicitud_licencia_id',
-        false
-      );
+      const [{ data: dbReqs, error }, historialesRes] = await Promise.all([
+        this.fetchAllRows('solicitud_licencias', 'solicitud_licencia_id', false),
+        this.fetchAllRows('solicitud_historiales', 'fecha', false),
+      ]);
 
       if (error) {
         console.error('Error refreshing requests from Supabase:', error.message);
         return;
+      }
+
+      const historyByRequestId = new Map<number, HistorialEstadoSolicitud[]>();
+      if (!historialesRes.error && historialesRes.data) {
+        for (const h of historialesRes.data as any[]) {
+          const solId = Number(h.solicitud_id);
+          if (!solId) continue;
+          const list = historyByRequestId.get(solId) || [];
+          list.push({
+            id: `sh-${h.solicitud_historial_id}`,
+            estadoAnterior: (h.estado_anterior as LicenseStatus) || 'Pendiente',
+            estadoNuevo: (h.estado_nuevo as LicenseStatus) || 'Pendiente',
+            fecha: h.fecha || new Date().toISOString(),
+            usuario: h.usuario_email || (h.usuario ? `Usuario #${h.usuario}` : 'Sistema'),
+            detalle: h.detalle_cambio || '',
+          });
+          historyByRequestId.set(solId, list);
+        }
       }
 
       if (dbReqs) {
@@ -1020,6 +1075,13 @@ class DataService {
           return m?.[1];
         };
 
+        const existingHistoryMap = new Map<string, HistorialEstadoSolicitud[]>();
+        for (const existing of this.requests) {
+          if (existing.historialEstados && existing.historialEstados.length > 0) {
+            existingHistoryMap.set(existing.id, existing.historialEstados);
+          }
+        }
+
         this.requests = dbReqs.map((row: any): LicenseRequest => {
           const agent = this.agents.find((a) => a.agente_id === row.agente_id);
           const type = this.licenseTypes.find((t) => t.tipo_licencia_id === row.tipo_licencia_id);
@@ -1027,6 +1089,7 @@ class DataService {
           const justUrl: string | undefined = row.justificacion_url || undefined;
           const sigDriveId = extractDriveId(sigUrl);
           const justDriveId = extractDriveId(justUrl);
+          const reqCodigo = row.codigo || `SOL-2026-${String(row.solicitud_licencia_id).padStart(3, '0')}`;
 
           const rawPosts = Array.isArray(row.puestos_id) ? row.puestos_id : [];
           let postDescription = 'Cargos asignados';
@@ -1045,8 +1108,16 @@ class DataService {
             }
           }
 
+          const dbHistory = historyByRequestId.get(Number(row.solicitud_licencia_id)) || [];
+          const fallbackHistory = existingHistoryMap.get(reqCodigo) || [];
+
+          const derivedJustName =
+            row.justificacion_nombre ||
+            (justUrl ? (row.detalle_estado?.match(/\(([^)]+\.\w{2,5})\)/)?.[1] || 'Comprobante adjunto') : undefined);
+
           return {
-            id: row.codigo || `SOL-2026-${String(row.solicitud_licencia_id).padStart(3, '0')}`,
+            id: reqCodigo,
+            solicitud_licencia_id: row.solicitud_licencia_id,
             employeeNumber: String(agent?.legajo || agent?.employeeNumber || ''),
             agentName: agent?.fullName || `Agente #${row.agente_id}`,
             agentDni: String(agent?.dni || ''),
@@ -1061,6 +1132,7 @@ class DataService {
             note: row.detalle_solicitud || undefined,
             detail: row.detalle_solicitud || undefined,
             cantidadObligaciones: row.obligaciones || 1,
+            justificationName: derivedJustName,
             justificationDataUrl: justUrl,
             justificationDriveUrl: justUrl && justUrl.includes('drive.google.com') ? justUrl : undefined,
             justificationDriveFileId: justDriveId,
@@ -1071,7 +1143,7 @@ class DataService {
             createdAt: row.created_at || row.fecha_carga || new Date().toISOString(),
             deletedAt: row.deleted_at || undefined,
             source: 'Solicitud',
-            historialEstados: [],
+            historialEstados: dbHistory.length > 0 ? dbHistory : fallbackHistory,
           };
         });
 
@@ -1127,29 +1199,35 @@ class DataService {
     await this.initialize();
     const trimmed = employeeNumber.trim().toLowerCase();
     if (!trimmed) return null;
+    const cleanDigits = trimmed.replace(/\D/g, '');
 
     const list = this.getAgents();
-    const found = list.find(
-      (a) =>
-        a.employeeNumber.toLowerCase() === trimmed ||
-        a.dni.toLowerCase() === trimmed ||
-        a.dni.replace(/\D/g, '') === trimmed.replace(/\D/g, '') ||
-        a.employeeNumber.replace(/\D/g, '') === trimmed.replace(/\D/g, '')
-    );
+    const found = list.find((a) => {
+      const aEmp = (a.employeeNumber || '').trim().toLowerCase();
+      const aDni = (a.dni || '').trim().toLowerCase();
+      const aDniDigits = aDni.replace(/\D/g, '');
+      const aEmpDigits = aEmp.replace(/\D/g, '');
+      return (
+        (aEmp && aEmp === trimmed) ||
+        (aDni && aDni === trimmed) ||
+        (cleanDigits.length > 0 && aDniDigits === cleanDigits) ||
+        (cleanDigits.length > 0 && aEmpDigits === cleanDigits)
+      );
+    });
     if (found) return found;
 
     try {
-      const numVal = parseInt(trimmed.replace(/\D/g, ''), 10);
-      let q = supabase.from('agentes').select('*');
+      const numVal = parseInt(cleanDigits, 10);
       if (!isNaN(numVal) && numVal > 0) {
-        q = q.or(`dni.eq.${numVal},legajo.eq.${numVal}`);
-      } else {
-        q = q.ilike('apellido', `%${trimmed}%`);
-      }
-      const { data: dbAgs } = await q.limit(1);
-      if (dbAgs && dbAgs.length > 0) {
-        await this.refreshFromSupabase();
-        return this.getAgents().find((a) => a.agente_id === dbAgs[0].agente_id) || null;
+        const { data: dbAgs } = await supabase
+          .from('agentes')
+          .select('*')
+          .or(`dni.eq.${numVal},legajo.eq.${numVal}`)
+          .limit(1);
+        if (dbAgs && dbAgs.length > 0) {
+          await this.refreshFromSupabase();
+          return this.getAgents().find((a) => a.agente_id === dbAgs[0].agente_id) || null;
+        }
       }
     } catch (err) {
       console.warn('Error querying agente directly from Supabase:', err);
@@ -2444,24 +2522,86 @@ class DataService {
     );
   }
 
+  private async persistSolicitudHistory(
+    req: LicenseRequest,
+    prevStatus: LicenseStatus,
+    newStatus: LicenseStatus,
+    usuarioEmail: string,
+    detalle: string
+  ): Promise<void> {
+    try {
+      let solicitudNumericId = req.solicitud_licencia_id;
+      if (!solicitudNumericId) {
+        const { data: foundRow } = await supabase
+          .from('solicitud_licencias')
+          .select('solicitud_licencia_id')
+          .eq('codigo', req.id)
+          .limit(1)
+          .maybeSingle();
+        solicitudNumericId = foundRow?.solicitud_licencia_id;
+        if (solicitudNumericId) req.solicitud_licencia_id = solicitudNumericId;
+      }
+      if (!solicitudNumericId) return;
+
+      const payload: Record<string, any> = {
+        solicitud_id: solicitudNumericId,
+        estado_anterior: prevStatus,
+        estado_nuevo: newStatus,
+        usuario_email: usuarioEmail,
+        detalle_cambio: (detalle || '').slice(0, 255),
+        fecha: new Date().toISOString(),
+      };
+
+      const { error } = await supabase.from('solicitud_historiales').insert(payload);
+      if (error) {
+        // Fallback softly when schema hasn't added usuario_email or nullable usuario yet
+        console.debug('solicitud_historiales insert notice:', error.message);
+      }
+    } catch {
+      // Non-blocking history sync
+    }
+  }
+
+  private async persistAuditLog(log: AuditLog): Promise<void> {
+    try {
+      await supabase.from('audit_logs').insert({
+        action: log.action,
+        target_request_id: log.targetRequestId || null,
+        employee_number: log.employeeNumber || null,
+        agent_name: log.agentName || null,
+        reason: log.reason,
+        usuario: log.usuario || null,
+        created_at: log.timestamp,
+      });
+    } catch {
+      // Non-blocking audit log sync
+    }
+  }
+
   public async getRequestsByEmployee(employeeNumber: string): Promise<LicenseRequest[]> {
     await this.initialize();
     await this.refreshRequestsFromSupabase(false);
 
     const trimmed = employeeNumber.trim().toLowerCase();
-    const ag = this.agents.find(
-      (a) =>
-        a.employeeNumber.toLowerCase() === trimmed ||
-        a.dni.toLowerCase() === trimmed ||
-        a.dni.replace(/\D/g, '') === trimmed.replace(/\D/g, '') ||
-        a.employeeNumber.replace(/\D/g, '') === trimmed.replace(/\D/g, '')
-    );
+    const cleanDigits = trimmed.replace(/\D/g, '');
+    const ag = this.agents.find((a) => {
+      const aEmp = (a.employeeNumber || '').trim().toLowerCase();
+      const aDni = (a.dni || '').trim().toLowerCase();
+      return (
+        (aEmp && aEmp === trimmed) ||
+        (aDni && aDni === trimmed) ||
+        (cleanDigits.length > 0 && aDni.replace(/\D/g, '') === cleanDigits) ||
+        (cleanDigits.length > 0 && aEmp.replace(/\D/g, '') === cleanDigits)
+      );
+    });
 
     const list = this.requests
       .filter((r) => {
         if (r.status === 'Eliminada') return false;
-        if (r.employeeNumber.toLowerCase() === trimmed) return true;
-        if (ag && (r.agentDni === ag.dni || r.employeeNumber === ag.employeeNumber)) return true;
+        if (r.employeeNumber && r.employeeNumber.toLowerCase() === trimmed) return true;
+        if (ag && ((ag.dni && r.agentDni === ag.dni) || (ag.employeeNumber && r.employeeNumber === ag.employeeNumber))) {
+          return true;
+        }
         return false;
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -2471,7 +2611,7 @@ class DataService {
   public async createLicenseRequest(
     data: Omit<LicenseRequest, 'id' | 'createdAt' | 'status' | 'source' | 'historialEstados'> & { id?: string }
   ): Promise<LicenseRequest> {
-    const codeId = data.id || 'SOL-' + new Date().getFullYear() + '-' + Math.floor(100 + Math.random() * 900);
+    const codeId = data.id || generateLicenseRequestCode();
     const newReq: LicenseRequest = {
       ...data,
       id: codeId,
@@ -2510,37 +2650,56 @@ class DataService {
             .filter(Boolean)
         : ['ALL'];
 
-    const { data: insData, error } = await this.insertWithIdentityFallback(
+    const basePayload: Record<string, any> = {
+      agente_id: ag.agente_id,
+      tipo_licencia_id: typeIdNum,
+      puestos_id: puestosArray,
+      fecha_desde: newReq.dateFrom,
+      fecha_hasta: newReq.dateTo,
+      articulacion: newReq.isArticulation || false,
+      obligaciones: obligacionesNum,
+      detalle_solicitud: newReq.note || newReq.detail || '',
+      codigo: newReq.id,
+      estado: 'Pendiente',
+      signature_data_url: newReq.signatureDriveUrl || newReq.signatureDataUrl || null,
+      justificacion_url: newReq.justificationDriveUrl || newReq.justificationDataUrl || null,
+      fecha_carga: newReq.createdAt,
+    };
+
+    let res = await this.insertWithIdentityFallback(
       'solicitud_licencias',
       'solicitud_licencia_id',
-      {
-        agente_id: ag.agente_id,
-        tipo_licencia_id: typeIdNum,
-        puestos_id: puestosArray,
-        fecha_desde: newReq.dateFrom,
-        fecha_hasta: newReq.dateTo,
-        articulacion: newReq.isArticulation || false,
-        obligaciones: obligacionesNum,
-        detalle_solicitud: newReq.note || newReq.detail || '',
-        codigo: newReq.id,
-        estado: 'Pendiente',
-        signature_data_url: newReq.signatureDriveUrl || newReq.signatureDataUrl || null,
-        justificacion_url: newReq.justificationDriveUrl || newReq.justificationDataUrl || null,
-        fecha_carga: newReq.createdAt,
-      }
+      newReq.justificationName
+        ? { ...basePayload, justificacion_nombre: newReq.justificationName }
+        : basePayload
     );
 
-    if (error) {
-      throw new Error(`Error al guardar solicitud en Supabase: ${error.message}`);
+    if (
+      res.error &&
+      newReq.justificationName &&
+      String(res.error.message || '').toLowerCase().includes('justificacion_nombre')
+    ) {
+      res = await this.insertWithIdentityFallback(
+        'solicitud_licencias',
+        'solicitud_licencia_id',
+        basePayload
+      );
     }
 
-    if (insData && insData.codigo) {
-      newReq.id = insData.codigo;
+    if (res.error) {
+      throw new Error(`Error al guardar solicitud en Supabase: ${res.error.message}`);
+    }
+
+    if (res.data) {
+      if (res.data.codigo) newReq.id = res.data.codigo;
+      if (res.data.solicitud_licencia_id) {
+        newReq.solicitud_licencia_id = res.data.solicitud_licencia_id;
+      }
     }
 
     this.requests.unshift(newReq);
 
-    this.auditLogs.unshift({
+    const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'CREACION_SOLICITUD',
       targetRequestId: newReq.id,
@@ -2548,7 +2707,9 @@ class DataService {
       agentName: newReq.agentName,
       reason: `Solicitud creada para ${newReq.postDescription}`,
       timestamp: new Date().toISOString(),
-    });
+    };
+    this.auditLogs.unshift(auditEntry);
+    this.persistAuditLog(auditEntry);
 
     this.notifyListeners();
     return newReq;
@@ -2592,6 +2753,7 @@ class DataService {
 
     const req = this.requests[index];
     const prevStatus = req.status;
+    const cleanObs = detalleObservacion.trim() || 'Modificación de estado desde panel administrativo.';
 
     const historyEntry: HistorialEstadoSolicitud = {
       id: 'h-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
@@ -2599,7 +2761,7 @@ class DataService {
       estadoNuevo: newStatus,
       fecha: new Date().toISOString(),
       usuario: usuarioEmail,
-      detalle: detalleObservacion.trim() || 'Modificación de estado desde panel administrativo.',
+      detalle: cleanObs,
     };
 
     req.status = newStatus;
@@ -2610,23 +2772,27 @@ class DataService {
       .from('solicitud_licencias')
       .update({
         estado: newStatus,
-        detalle_estado: detalleObservacion.trim() || null,
+        detalle_estado: cleanObs,
       })
       .eq('codigo', req.id)
       .then(({ error }) => {
         if (error) console.error('Supabase update solicitud_licencias error:', error.message);
       });
 
-    this.auditLogs.unshift({
+    this.persistSolicitudHistory(req, prevStatus, newStatus, usuarioEmail, cleanObs);
+
+    const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'CAMBIO_ESTADO',
       targetRequestId: req.id,
       employeeNumber: req.employeeNumber,
       agentName: req.agentName,
-      reason: `Estado cambiado de ${prevStatus} a ${newStatus}. ${detalleObservacion}`,
+      reason: `Estado cambiado de ${prevStatus} a ${newStatus}. ${cleanObs}`,
       usuario: usuarioEmail,
       timestamp: new Date().toISOString(),
-    });
+    };
+    this.auditLogs.unshift(auditEntry);
+    this.persistAuditLog(auditEntry);
 
     this.notifyListeners();
     return req;
@@ -2636,7 +2802,8 @@ class DataService {
     requestId: string,
     employeeNumber: string,
     file: { name: string; size: string; dataUrl: string; driveUrl?: string; driveFileId?: string },
-    observacion?: string
+    observacion?: string,
+    agentDni?: string
   ): Promise<LicenseRequest> {
     await this.initialize();
     let index = this.requests.findIndex((r) => r.id === requestId);
@@ -2650,6 +2817,7 @@ class DataService {
 
     const cleanParam = (employeeNumber || '').trim().toLowerCase();
     const cleanDigits = cleanParam.replace(/\D/g, '');
+    const dniParamDigits = (agentDni || '').replace(/\D/g, '');
 
     const reqEmp = (req.employeeNumber || '').trim().toLowerCase();
     const reqEmpDigits = reqEmp.replace(/\D/g, '');
@@ -2662,8 +2830,9 @@ class DataService {
       const aEmpDigits = aEmp.replace(/\D/g, '');
       const aDniDigits = aDni.replace(/\D/g, '');
       return (
-        (cleanParam && (aEmp === cleanParam || aDni === cleanParam)) ||
-        (cleanDigits && (aEmpDigits === cleanDigits || aDniDigits === cleanDigits))
+        (cleanParam !== '' && (aEmp === cleanParam || aDni === cleanParam)) ||
+        (cleanDigits !== '' && (aEmpDigits === cleanDigits || aDniDigits === cleanDigits)) ||
+        (dniParamDigits !== '' && aDniDigits === dniParamDigits)
       );
     });
 
@@ -2673,23 +2842,24 @@ class DataService {
       const aEmpDigits = aEmp.replace(/\D/g, '');
       const aDniDigits = aDni.replace(/\D/g, '');
       return (
-        (reqEmp && (aEmp === reqEmp || aDni === reqEmp)) ||
-        (reqDni && (aEmp === reqDni || aDni === reqDni)) ||
-        (reqEmpDigits && (aEmpDigits === reqEmpDigits || aDniDigits === reqEmpDigits)) ||
-        (reqDniDigits && (aEmpDigits === reqDniDigits || aDniDigits === reqDniDigits))
+        (reqEmp !== '' && (aEmp === reqEmp || aDni === reqEmp)) ||
+        (reqDni !== '' && (aEmp === reqDni || aDni === reqDni)) ||
+        (reqEmpDigits !== '' && (aEmpDigits === reqEmpDigits || aDniDigits === reqEmpDigits)) ||
+        (reqDniDigits !== '' && (aEmpDigits === reqDniDigits || aDniDigits === reqDniDigits))
       );
     });
 
     const isDirectMatch =
-      (cleanParam && (reqEmp === cleanParam || reqDni === cleanParam)) ||
-      (cleanDigits && (reqEmpDigits === cleanDigits || reqDniDigits === cleanDigits));
+      (cleanParam !== '' && (reqEmp === cleanParam || reqDni === cleanParam)) ||
+      (cleanDigits !== '' && (reqEmpDigits === cleanDigits || reqDniDigits === cleanDigits)) ||
+      (dniParamDigits !== '' && reqDniDigits === dniParamDigits);
 
     const isCrossAgentMatch =
-      (agentByParam && agentByReq && (agentByParam.id === agentByReq.id || agentByParam.dni === agentByReq.dni)) ||
+      (agentByParam && agentByReq && (agentByParam.id === agentByReq.id || (agentByParam.dni && agentByParam.dni === agentByReq.dni))) ||
       (agentByParam &&
         ((agentByParam.employeeNumber && agentByParam.employeeNumber.trim().toLowerCase() === reqEmp) ||
           (agentByParam.dni && agentByParam.dni.trim().toLowerCase() === reqDni) ||
-          (cleanDigits && agentByParam.dni.replace(/\D/g, '') === reqDniDigits)));
+          (reqDniDigits !== '' && agentByParam.dni.replace(/\D/g, '') === reqDniDigits)));
 
     const isAdmin = authService.isAdminOrSuperadmin();
 
@@ -2697,7 +2867,62 @@ class DataService {
       throw new Error('No tiene permisos para justificar esta solicitud.');
     }
 
+    if (!isAdmin && req.status !== 'Autorizada') {
+      throw new Error('Solo pueden justificarse solicitudes en estado Autorizada.');
+    }
+
     const prevStatus = req.status;
+    const justDetalle = observacion?.trim()
+      ? `Comprobante de justificación adjuntado (${file.name}): ${observacion.trim()}`
+      : `Comprobante de justificación adjuntado por el agente (${file.name}).`;
+
+    // Use SECURITY DEFINER RPC first so non-admin portal agents can justify safely under RLS
+    let rpcHandled = false;
+    const { error: rpcError } = await supabase.rpc('justify_public_license_request', {
+      p_codigo: req.id,
+      p_employee_number: employeeNumber || req.employeeNumber || '',
+      p_dni: agentDni || null,
+      p_justificacion_url: file.driveUrl || file.dataUrl,
+      p_justificacion_nombre: file.name,
+      p_observacion: observacion?.trim() || '',
+    });
+
+    if (!rpcError) {
+      rpcHandled = true;
+    } else {
+      const rpcMsg = String(rpcError.message || '').toLowerCase();
+      const missingRpc =
+        rpcMsg.includes('pgrst202') ||
+        rpcMsg.includes('could not find the function') ||
+        rpcMsg.includes('does not exist');
+      if (!missingRpc) {
+        throw new Error(rpcError.message || 'No se pudo justificar la solicitud.');
+      }
+
+      const baseJustUpdate = {
+        estado: 'Justificada',
+        justificacion_url: file.driveUrl || file.dataUrl,
+        detalle_estado: observacion?.trim() || `Comprobante adjuntado (${file.name})`,
+      };
+
+      let { error } = await supabase
+        .from('solicitud_licencias')
+        .update({ ...baseJustUpdate, justificacion_nombre: file.name })
+        .eq('codigo', req.id);
+
+      if (error && String(error.message || '').toLowerCase().includes('justificacion_nombre')) {
+        const retry = await supabase
+          .from('solicitud_licencias')
+          .update(baseJustUpdate)
+          .eq('codigo', req.id);
+        error = retry.error;
+      }
+
+      if (error) {
+        throw new Error(`Error al guardar la justificación: ${error.message}`);
+      }
+    }
+
     req.justificationName = file.name;
     req.justificationDataUrl = file.driveUrl || file.dataUrl;
     req.justificationDriveUrl = file.driveUrl;
@@ -2710,28 +2935,23 @@ class DataService {
       estadoNuevo: 'Justificada',
       fecha: new Date().toISOString(),
       usuario: `Agente Leg. ${req.employeeNumber || employeeNumber}`,
-      detalle: observacion?.trim()
-        ? `Comprobante de justificación adjuntado (${file.name}): ${observacion.trim()}`
-        : `Comprobante de justificación adjuntado por el agente (${file.name}).`,
+      detalle: justDetalle,
     };
 
     if (!req.historialEstados) req.historialEstados = [];
     req.historialEstados.unshift(historyEntry);
 
-    const { error } = await supabase
-      .from('solicitud_licencias')
-      .update({
-        estado: 'Justificada',
-        justificacion_url: file.driveUrl || file.dataUrl,
-        detalle_estado: observacion?.trim() || `Comprobante adjuntado (${file.name})`,
-      })
-      .eq('codigo', req.id);
-
-    if (error) {
-      console.error('Supabase justify error:', error.message);
+    if (!rpcHandled) {
+      this.persistSolicitudHistory(
+        req,
+        prevStatus,
+        'Justificada',
+        `Agente Leg. ${req.employeeNumber || employeeNumber}`,
+        justDetalle
+      );
     }
 
-    this.auditLogs.unshift({
+    const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'CAMBIO_ESTADO',
       targetRequestId: req.id,
@@ -2740,7 +2960,11 @@ class DataService {
       reason: `El agente adjuntó comprobante de justificación (${file.name}). Estado actualizado a Justificada.`,
       usuario: `Agente Leg. ${req.employeeNumber || employeeNumber}`,
       timestamp: new Date().toISOString(),
-    });
+    };
+    this.auditLogs.unshift(auditEntry);
+    if (!rpcHandled) {
+      this.persistAuditLog(auditEntry);
+    }
 
     this.notifyListeners();
     return req;
@@ -2753,6 +2977,7 @@ class DataService {
     detalleObservacion: string
   ): { updatedCount: number } {
     let count = 0;
+    const bulkDetalle = `Modificación masiva: ${detalleObservacion || 'Cambio por lote de solicitudes.'}`;
     for (const id of requestIds) {
       const index = this.requests.findIndex((r) => r.id === id);
       if (index !== -1) {
@@ -2765,12 +2990,13 @@ class DataService {
           estadoNuevo: newStatus,
           fecha: new Date().toISOString(),
           usuario: usuarioEmail,
-          detalle: `Modificación masiva: ${detalleObservacion || 'Cambio por lote de solicitudes.'}`,
+          detalle: bulkDetalle,
         };
 
         req.status = newStatus;
         if (!req.historialEstados) req.historialEstados = [];
         req.historialEstados.unshift(historyEntry);
+        this.persistSolicitudHistory(req, prevStatus, newStatus, usuarioEmail, bulkDetalle);
         count++;
       }
     }
@@ -2786,13 +3012,15 @@ class DataService {
         if (error) console.error('Supabase bulk update error:', error.message);
       });
 
-    this.auditLogs.unshift({
+    const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'MODIFICACION_MASIVA',
       reason: `Se modificó en lote el estado de ${count} solicitudes a "${newStatus}". Detalle: ${detalleObservacion}`,
       usuario: usuarioEmail,
       timestamp: new Date().toISOString(),
-    });
+    };
+    this.auditLogs.unshift(auditEntry);
+    this.persistAuditLog(auditEntry);
 
     this.notifyListeners();
     return { updatedCount: count };
@@ -2800,8 +3028,9 @@ class DataService {
 
   public async deleteLicenseRequest(
     requestId: string,
-    _employeeNumber: string,
-    reason: string
+    employeeNumber: string,
+    reason: string,
+    agentDni?: string
   ): Promise<boolean> {
     const index = this.requests.findIndex((r) => r.id === requestId);
     if (index === -1) throw new Error('La solicitud no fue encontrada.');
@@ -2811,32 +3040,89 @@ class DataService {
       throw new Error(`No se permite eliminar solicitudes en estado "${req.status}".`);
     }
 
-    const deletedAt = new Date().toISOString();
-    const { error } = await supabase
-      .from('solicitud_licencias')
-      .update({
-        estado: 'Eliminada',
-        deleted_at: deletedAt,
-        detalle_estado: reason || 'Eliminada por el agente',
-      })
-      .eq('codigo', requestId);
+    const isAdmin = authService.isAdminOrSuperadmin();
+    const cleanParam = (employeeNumber || '').trim().toLowerCase();
+    const cleanDigits = cleanParam.replace(/\D/g, '');
+    const dniParamDigits = (agentDni || '').replace(/\D/g, '');
 
-    if (error) {
-      throw new Error(`Error al eliminar solicitud en Supabase: ${error.message}`);
+    const reqEmp = (req.employeeNumber || '').trim().toLowerCase();
+    const reqEmpDigits = reqEmp.replace(/\D/g, '');
+    const reqDni = (req.agentDni || '').trim().toLowerCase();
+    const reqDniDigits = reqDni.replace(/\D/g, '');
+
+    const matchesCaller =
+      (cleanParam !== '' && (reqEmp === cleanParam || reqDni === cleanParam)) ||
+      (cleanDigits !== '' && (reqEmpDigits === cleanDigits || reqDniDigits === cleanDigits)) ||
+      (dniParamDigits !== '' && reqDniDigits === dniParamDigits);
+
+    if (!isAdmin && !matchesCaller) {
+      throw new Error('No posee permisos para eliminar una solicitud de otro agente.');
+    }
+
+    const prevStatus = req.status;
+    const deletedAt = new Date().toISOString();
+    const cleanReason = reason?.trim() || 'Eliminada por el agente';
+    let rpcHandled = false;
+
+    const { error: rpcError } = await supabase.rpc('delete_public_license_request', {
+      p_codigo: requestId,
+      p_employee_number: employeeNumber || '',
+      p_dni: agentDni || null,
+      p_reason: cleanReason,
+    });
+
+    if (!rpcError) {
+      rpcHandled = true;
+    } else {
+      const rpcMsg = String(rpcError.message || '').toLowerCase();
+      const missingRpc =
+        rpcMsg.includes('pgrst202') ||
+        rpcMsg.includes('could not find the function') ||
+        rpcMsg.includes('does not exist');
+      if (!missingRpc) {
+        throw new Error(rpcError.message || 'No se pudo eliminar la solicitud.');
+      }
+
+      const { error } = await supabase
+        .from('solicitud_licencias')
+        .update({
+          estado: 'Eliminada',
+          deleted_at: deletedAt,
+          detalle_estado: cleanReason,
+        })
+        .eq('codigo', requestId)
+        .in('estado', ['Pendiente', 'Rechazada']);
+
+      if (error) {
+        throw new Error(`Error al eliminar solicitud en Supabase: ${error.message}`);
+      }
     }
 
     req.status = 'Eliminada';
     req.deletedAt = deletedAt;
+    if (!rpcHandled) {
+      this.persistSolicitudHistory(
+        req,
+        prevStatus,
+        'Eliminada',
+        `Agente Leg. ${req.employeeNumber || employeeNumber}`,
+        cleanReason
+      );
+    }
 
-    this.auditLogs.unshift({
+    const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'ELIMINACION_SOLICITUD',
       targetRequestId: requestId,
       employeeNumber: req.employeeNumber,
       agentName: req.agentName,
-      reason: reason || 'Eliminada por el agente',
-      timestamp: new Date().toISOString(),
-    });
+      reason: cleanReason,
+      timestamp: deletedAt,
+    };
+    this.auditLogs.unshift(auditEntry);
+    if (!rpcHandled) {
+      this.persistAuditLog(auditEntry);
+    }
 
     this.notifyListeners();
     return true;
@@ -3305,9 +3591,10 @@ class DataService {
     const importId = 'imp-' + Date.now();
     const errors: string[] = [];
     let created = 0;
-    const updated = 0;
+    let updated = 0;
     let detected = 0;
     const newSisoItemsToInsert: SisoLicense[] = [];
+    const existingSisoItemsToUpdate: SisoLicense[] = [];
 
     for (let i = 0; i < dataRows.length; i++) {
       const line = dataRows[i];
@@ -3361,15 +3648,20 @@ class DataService {
         getField(row, 'ESTABLECIMIENTOS O SECTOR', 'ESTABLECIMIENTO', 'SECTOR') || 'CPEM N° 25';
 
       const existingIdx = this.sisoLicenses.findIndex(
-        (lic) => lic.id === sisoId || (lic.siso_id && String(lic.siso_id) === String(sisoId))
+        (lic) =>
+          String(lic.id) === String(sisoId) ||
+          (lic.siso_id && String(lic.siso_id) === String(sisoId)) ||
+          (nroEmpleado &&
+            String(lic.nroEmpleado || '').trim() === nroEmpleado.trim() &&
+            normalizeSisoDate(String(lic.desde || lic.fecha_desde || '')) === desde &&
+            normalizeSisoDate(String(lic.hasta || lic.fecha_hasta || '')) === hasta)
       );
 
-      if (existingIdx !== -1) {
-        continue;
-      }
+      const existingItem = existingIdx !== -1 ? this.sisoLicenses[existingIdx] : undefined;
+      const nowIso = new Date().toISOString();
 
       const sisoItem: SisoLicense = {
-        siso_id: !isNaN(Number(sisoId)) ? Number(sisoId) : sisoId,
+        siso_id: existingItem?.siso_id ?? (!isNaN(Number(sisoId)) ? Number(sisoId) : sisoId),
         id: sisoId,
         nro_empleado: nroEmpleado,
         nroEmpleado,
@@ -3398,47 +3690,76 @@ class DataService {
         matriculaMedicoInterviniente,
         establecimientos_o_sector: establecimientosOSector,
         establecimientosOSector,
-        fechaImportacion: new Date().toISOString(),
+        fechaImportacion: nowIso,
         importId,
       };
 
-      this.sisoLicenses.unshift(sisoItem);
-      created++;
-      newSisoItemsToInsert.push(sisoItem);
+      if (existingIdx !== -1) {
+        this.sisoLicenses[existingIdx] = sisoItem;
+        updated++;
+        existingSisoItemsToUpdate.push(sisoItem);
+      } else {
+        this.sisoLicenses.unshift(sisoItem);
+        created++;
+        newSisoItemsToInsert.push(sisoItem);
+      }
     }
 
-    if (newSisoItemsToInsert.length > 0) {
-      const dbRows = newSisoItemsToInsert.map((s) => {
-        const parsedCod = s.cod_licencia ? parseInt(String(s.cod_licencia), 10) : NaN;
-        return {
-          id: s.id,
-          nro_empleado: s.nro_empleado,
-          dni: s.dni,
-          nombre: s.nombre,
-          email: s.email,
-          tipo: s.tipo,
-          carga: s.carga,
-          fecha_desde: s.fecha_desde,
-          fecha_hasta: s.fecha_hasta,
-          dias: s.dias,
-          justifica: s.justifica,
-          cod_licencia: !isNaN(parsedCod) ? parsedCod : null,
-          fecha_alta: s.fecha_alta,
-          auditor: s.auditor,
-          patologia: s.patologia,
-          fecha_auditoria: s.fecha_auditoria,
-          medico_interviniente: s.medico_interviniente,
-          matricula_medico_interviniente: s.matricula_medico_interviniente,
-          establecimientos_o_sector: s.establecimientos_o_sector,
-        };
-      });
+    const toDbSisoRow = (s: SisoLicense) => {
+      const parsedCod = s.cod_licencia ? parseInt(String(s.cod_licencia), 10) : NaN;
+      return {
+        id: s.id,
+        nro_empleado: s.nro_empleado,
+        dni: s.dni,
+        nombre: s.nombre,
+        email: s.email,
+        tipo: s.tipo,
+        carga: s.carga,
+        fecha_desde: s.fecha_desde,
+        fecha_hasta: s.fecha_hasta,
+        dias: s.dias,
+        justifica: s.justifica,
+        cod_licencia: !isNaN(parsedCod) ? parsedCod : null,
+        fecha_alta: s.fecha_alta,
+        auditor: s.auditor,
+        patologia: s.patologia,
+        fecha_auditoria: s.fecha_auditoria,
+        medico_interviniente: s.medico_interviniente,
+        matricula_medico_interviniente: s.matricula_medico_interviniente,
+        establecimientos_o_sector: s.establecimientos_o_sector,
+      };
+    };
 
+    if (newSisoItemsToInsert.length > 0) {
+      const dbRows = newSisoItemsToInsert.map(toDbSisoRow);
       for (let idx = 0; idx < dbRows.length; idx += 200) {
         const chunk = dbRows.slice(idx, idx + 200);
         const { error: insErr } = await supabase.from('siso_licencias').insert(chunk);
         if (insErr) {
           errors.push(`Error insertando lote SISO en Supabase: ${insErr.message}`);
         }
+      }
+    }
+
+    if (existingSisoItemsToUpdate.length > 0) {
+      const chunkSize = 25;
+      for (let idx = 0; idx < existingSisoItemsToUpdate.length; idx += chunkSize) {
+        const chunk = existingSisoItemsToUpdate.slice(idx, idx + chunkSize);
+        await Promise.all(
+          chunk.map(async (item) => {
+            const payload = toDbSisoRow(item);
+            let query = supabase.from('siso_licencias').update(payload);
+            if (item.siso_id && !isNaN(Number(item.siso_id)) && Number(item.siso_id) !== Number(item.id)) {
+              query = query.eq('siso_id', Number(item.siso_id));
+            } else {
+              query = query.eq('id', item.id);
+            }
+            const { error: updErr } = await query;
+            if (updErr) {
+              errors.push(`Error actualizando SISO #${item.id}: ${updErr.message}`);
+            }
+          })
+        );
       }
     }
 
@@ -3455,13 +3776,31 @@ class DataService {
 
     this.sisoImports.unshift(importRecord);
 
-    this.auditLogs.unshift({
+    supabase
+      .from('siso_imports')
+      .insert({
+        import_code: importRecord.id,
+        fecha: importRecord.fecha,
+        nombre_archivo: importRecord.nombreArchivo,
+        cantidad_detectados: importRecord.cantidadDetectados,
+        registros_nuevos: importRecord.registrosNuevos,
+        registros_actualizados: importRecord.registrosActualizados,
+        usuario: importRecord.usuario,
+        errores: importRecord.errores || [],
+      })
+      .then(({ error: impErr }) => {
+        if (impErr) console.debug('siso_imports persist notice:', impErr.message);
+      });
+
+    const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'IMPORTACION_SISO',
       reason: `Importación CSV "${fileName}": ${created} nuevos, ${updated} actualizados de ${detected} detectados.`,
       usuario: usuarioEmail,
       timestamp: new Date().toISOString(),
-    });
+    };
+    this.auditLogs.unshift(auditEntry);
+    this.persistAuditLog(auditEntry);
 
     this.notifyListeners();
 
@@ -3497,10 +3836,19 @@ class DataService {
     if (updates.category !== undefined) sbUpdates.categoria = String(updates.category).slice(0, 50);
     if (updates.sinLimite !== undefined) sbUpdates.sin_limite = updates.sinLimite;
     if (updates.maxDaysPerYear !== undefined || updates.diasTotales !== undefined) {
-      sbUpdates.max_dias_anio = updates.maxDaysPerYear ?? updates.diasTotales ?? null;
+      sbUpdates.max_dias_anio = updates.sinLimite ? null : (updates.maxDaysPerYear ?? updates.diasTotales ?? null);
     }
-    if (updates.maxConsecutiveDays !== undefined || updates.diasMensuales !== undefined) {
-      sbUpdates.max_dias_seguidos = updates.maxConsecutiveDays ?? updates.diasMensuales ?? null;
+    if (updates.maxConsecutiveDays !== undefined) {
+      sbUpdates.max_dias_seguidos = updates.maxConsecutiveDays ?? null;
+    }
+    if (updates.diasMensuales !== undefined) {
+      sbUpdates.dias_mensuales = updates.diasMensuales ?? null;
+    }
+    if (updates.tipoDias !== undefined) {
+      sbUpdates.tipo_dias = updates.tipoDias;
+    }
+    if (updates.maxUsagePerYear !== undefined) {
+      sbUpdates.max_usos_anio = updates.maxUsagePerYear ?? null;
     }
     if (updates.requiresJustification !== undefined) {
       sbUpdates.requiere_justificacion = updates.requiresJustification;
@@ -3512,18 +3860,39 @@ class DataService {
     if (updates.active !== undefined) sbUpdates.activo = updates.active;
 
     if (numId && !isNaN(numId) && Object.keys(sbUpdates).length > 0) {
-      const { data: updatedRow, error } = await supabase
+      let { data: updatedRow, error } = await supabase
         .from('tipos_licencias')
         .update(sbUpdates)
         .eq('tipo_licencia_id', numId)
         .select()
         .single();
 
+      if (error && /dias_mensuales|tipo_dias|max_usos_anio/i.test(error.message || '')) {
+        const legacyUpdates = { ...sbUpdates };
+        delete legacyUpdates.dias_mensuales;
+        delete legacyUpdates.tipo_dias;
+        delete legacyUpdates.max_usos_anio;
+        const retry = await supabase
+          .from('tipos_licencias')
+          .update(legacyUpdates)
+          .eq('tipo_licencia_id', numId)
+          .select()
+          .single();
+        updatedRow = retry.data;
+        error = retry.error;
+      }
+
       if (error) {
         throw new Error(`Error al actualizar tipo de licencia en Supabase: ${error.message}`);
       }
       if (updatedRow) {
-        this.licenseTypes[index] = this.mapDbLicenseType(updatedRow);
+        const mapped = {
+          ...this.mapDbLicenseType(updatedRow),
+          diasMensuales: updates.diasMensuales ?? updatedRow.dias_mensuales ?? this.mapDbLicenseType(updatedRow).diasMensuales,
+          tipoDias: updates.tipoDias ?? updatedRow.tipo_dias ?? this.mapDbLicenseType(updatedRow).tipoDias,
+          maxUsagePerYear: updates.maxUsagePerYear !== undefined ? updates.maxUsagePerYear : (updatedRow.max_usos_anio ?? current.maxUsagePerYear ?? null),
+        };
+        this.licenseTypes[index] = mapped;
         this.notifyListeners();
         return this.licenseTypes[index];
       }
@@ -3538,22 +3907,41 @@ class DataService {
   }
 
   public async createLicenseType(data: Omit<LicenseType, 'id'>): Promise<LicenseType> {
-    const { data: insRow, error } = await this.insertWithIdentityFallback(
+    const fullPayload: Record<string, any> = {
+      codigo: data.code.trim().slice(0, 20),
+      nombre: data.name.trim().slice(0, 150),
+      categoria: String(data.category || 'Corta duración').slice(0, 50),
+      sin_limite: Boolean(data.sinLimite),
+      max_dias_anio: data.sinLimite ? null : (data.maxDaysPerYear ?? data.diasTotales ?? null),
+      max_dias_seguidos: data.maxConsecutiveDays ?? null,
+      dias_mensuales: data.diasMensuales ?? null,
+      tipo_dias: data.tipoDias || 'habiles',
+      max_usos_anio: data.maxUsagePerYear ?? null,
+      requiere_justificacion: Boolean(data.requiresJustification),
+      requiere_obligaciones: data.requiresObligations !== false,
+      descripccion: data.description || '',
+      activo: data.active !== false,
+    };
+
+    let { data: insRow, error } = await this.insertWithIdentityFallback(
       'tipos_licencias',
       'tipo_licencia_id',
-      {
-        codigo: data.code.trim().slice(0, 20),
-        nombre: data.name.trim().slice(0, 150),
-        categoria: String(data.category || 'Corta duración').slice(0, 50),
-        sin_limite: Boolean(data.sinLimite),
-        max_dias_anio: data.maxDaysPerYear ?? data.diasTotales ?? null,
-        max_dias_seguidos: data.maxConsecutiveDays ?? data.diasMensuales ?? null,
-        requiere_justificacion: Boolean(data.requiresJustification),
-        requiere_obligaciones: data.requiresObligations !== false,
-        descripccion: data.description || '',
-        activo: data.active !== false,
-      }
+      fullPayload
     );
+
+    if (error && /dias_mensuales|tipo_dias|max_usos_anio/i.test(error.message || '')) {
+      const legacyPayload = { ...fullPayload };
+      delete legacyPayload.dias_mensuales;
+      delete legacyPayload.tipo_dias;
+      delete legacyPayload.max_usos_anio;
+      const retry = await this.insertWithIdentityFallback(
+        'tipos_licencias',
+        'tipo_licencia_id',
+        legacyPayload
+      );
+      insRow = retry.data;
+      error = retry.error;
+    }
 
     if (error || !insRow) {
       throw new Error(error?.message || 'Error al crear tipo de licencia en Supabase.');
@@ -3659,37 +4047,84 @@ class DataService {
     ];
 
     const effectiveStatuses: LicenseStatus[] = ['Autorizada', 'Justificada', 'Completada', 'Descuento'];
-
-    const activeRequests = this.requests.filter((r) => {
-      if (!effectiveStatuses.includes(r.status)) return false;
-      return !(r.dateTo < mondayStr || r.dateFrom > fridayStr);
-    });
-
     const rows: WeeklyAbsenceRow[] = [];
-    const seenKeys = new Set<string>();
+    const seenRequestIds = new Set<string>();
 
-    for (const r of activeRequests) {
-      const dedupKey = `${r.employeeNumber}_${r.dateFrom}_${r.dateTo}`;
-      if (seenKeys.has(dedupKey)) continue;
-      seenKeys.add(dedupKey);
+    for (const r of this.requests) {
+      if (!effectiveStatuses.includes(r.status)) continue;
+      const normFrom = normalizeSisoDate(r.dateFrom);
+      const normTo = normalizeSisoDate(r.dateTo);
+      if (!normFrom || !normTo || normTo < mondayStr || normFrom > fridayStr) continue;
+      if (seenRequestIds.has(r.id)) continue;
+      seenRequestIds.add(r.id);
 
       const days = { lun: false, mar: false, mie: false, jue: false, vie: false };
       for (const wDay of weekDays) {
-        if (wDay.dateStr >= r.dateFrom && wDay.dateStr <= r.dateTo) {
+        if (wDay.dateStr >= normFrom && wDay.dateStr <= normTo) {
           days[wDay.key] = true;
         }
       }
 
       rows.push({
-        uniqueKey: r.id,
+        uniqueKey: `req-${r.id}`,
         agentName: r.agentName,
         employeeNumber: r.employeeNumber,
         cargoCursoSiso: r.postDescription,
         source: r.source,
         licenseType: `${r.licenseTypeCode} - ${r.licenseTypeName}`,
-        dateFrom: r.dateFrom,
-        dateTo: r.dateTo,
+        dateFrom: normFrom,
+        dateTo: normTo,
         status: r.status,
+        days,
+      });
+    }
+
+    const seenSisoKeys = new Set<string>();
+    for (const s of this.sisoLicenses) {
+      const justUpper = String(s.justifica || '').toUpperCase();
+      if (justUpper.includes('RECHAZ')) continue;
+      const normFrom = normalizeSisoDate(String(s.desde || s.fecha_desde || ''));
+      const normTo = normalizeSisoDate(String(s.hasta || s.fecha_hasta || ''));
+      if (!normFrom || !normTo || normTo < mondayStr || normFrom > fridayStr) continue;
+
+      const sisoUnique = `siso-${s.siso_id || s.id}-${normFrom}-${normTo}`;
+      if (seenSisoKeys.has(sisoUnique)) continue;
+      seenSisoKeys.add(sisoUnique);
+
+      const days = { lun: false, mar: false, mie: false, jue: false, vie: false };
+      for (const wDay of weekDays) {
+        if (wDay.dateStr >= normFrom && wDay.dateStr <= normTo) {
+          days[wDay.key] = true;
+        }
+      }
+
+      let mappedStatus: LicenseStatus = 'Autorizada';
+      if (justUpper.includes('INJUSTIFIC')) mappedStatus = 'Injustificada';
+      else if (justUpper.includes('JUSTIFIC')) mappedStatus = 'Justificada';
+      else if (justUpper.includes('SIN AUDITAR') || justUpper.includes('PENDIENTE')) mappedStatus = 'Pendiente';
+
+      const legajo = String(s.nro_empleado ?? s.nroEmpleado ?? '').trim();
+      const dniDigits = String(s.dni || '').replace(/\D/g, '');
+      const matchedAgent = this.agents.find(
+        (a) =>
+          (legajo && String(a.employeeNumber || '').trim() === legajo) ||
+          (dniDigits && String(a.dni || '').replace(/\D/g, '') === dniDigits)
+      );
+
+      const codePart = String(s.codLicencia || s.cod_licencia || '').trim();
+      const tipoPart = String(s.tipo || '').trim();
+      const licenseLabel = [codePart, tipoPart].filter(Boolean).join(' - ') || 'Licencia SISO';
+
+      rows.push({
+        uniqueKey: sisoUnique,
+        agentName: matchedAgent?.fullName || s.nombre || 'Agente SISO',
+        employeeNumber: legajo || dniDigits || '-',
+        cargoCursoSiso: s.establecimientosOSector || s.establecimientos_o_sector || 'SISO - Padrón Oficial',
+        source: 'SISO',
+        licenseType: licenseLabel,
+        dateFrom: normFrom,
+        dateTo: normTo,
+        status: mappedStatus,
         days,
       });
     }
@@ -3699,6 +4134,7 @@ class DataService {
 
   public getLongLicenses(): LongLicenseItem[] {
     const items: LongLicenseItem[] = [];
+    const today = formatYMD(new Date());
 
     for (const r of this.requests) {
       if (r.status === 'Eliminada' || r.status === 'Rechazada') continue;
@@ -3728,6 +4164,41 @@ class DataService {
       }
     }
 
+    const seenSisoIds = new Set<string>();
+    for (const s of this.sisoLicenses) {
+      const justUpper = String(s.justifica || '').toUpperCase();
+      if (justUpper.includes('RECHAZ')) continue;
+      const normFrom = normalizeSisoDate(String(s.desde || s.fecha_desde || ''));
+      const normTo = normalizeSisoDate(String(s.hasta || s.fecha_hasta || ''));
+      if (!normFrom || !normTo || normTo < today) continue;
+      const parsedDays = parseInt(String(s.dias || ''), 10);
+      const totalDays = !isNaN(parsedDays) && parsedDays > 0 ? parsedDays : calculateDaysBetween(normFrom, normTo);
+      if (totalDays <= 15) continue;
+
+      const uid = `siso-${s.id}`;
+      if (seenSisoIds.has(uid)) continue;
+      seenSisoIds.add(uid);
+
+      let mappedStatus: LicenseStatus = 'Autorizada';
+      if (justUpper.includes('INJUSTIFIC')) mappedStatus = 'Injustificada';
+      else if (justUpper.includes('JUSTIFIC')) mappedStatus = 'Justificada';
+      else if (justUpper.includes('SIN AUDITAR')) mappedStatus = 'Pendiente';
+
+      items.push({
+        id: uid,
+        agentName: s.nombre || 'Agente SISO',
+        employeeNumber: String(s.nroEmpleado || s.nro_empleado || '-'),
+        cargo: s.establecimientosOSector || 'SISO - Padrón Oficial',
+        curso: 'Institucional',
+        licenseType: [String(s.codLicencia || ''), String(s.tipo || '')].filter(Boolean).join(' - ') || 'Licencia SISO',
+        dateFrom: normFrom,
+        dateTo: normTo,
+        totalDays,
+        source: 'SISO',
+        status: mappedStatus,
+      });
+    }
+
     return items;
   }
 
@@ -3737,22 +4208,57 @@ class DataService {
     const activeAgents = agents.filter((a) => a.activo).length;
     const activeCargos = this.cargos.filter((c) => c.activo).length;
     const pendingRequests = this.requests.filter((r) => r.status === 'Pendiente').length;
-    const activeLicensesToday = this.requests.filter(
-      (r) =>
-        ['Autorizada', 'Justificada', 'Completada', 'Descuento'].includes(r.status) &&
-        r.dateFrom <= today &&
-        r.dateTo >= today
-    ).length;
+
+    const absentAgentKeysToday = new Set<string>();
+    for (const r of this.requests) {
+      if (['Autorizada', 'Justificada', 'Completada', 'Descuento'].includes(r.status)) {
+        const normFrom = normalizeSisoDate(r.dateFrom);
+        const normTo = normalizeSisoDate(r.dateTo);
+        if (normFrom && normTo && normFrom <= today && normTo >= today) {
+          const key =
+            (r.employeeNumber || '').trim().toLowerCase() ||
+            (r.agentDni || '').replace(/\D/g, '') ||
+            r.id;
+          absentAgentKeysToday.add(key);
+        }
+      }
+    }
+
+    for (const s of this.sisoLicenses) {
+      const justUpper = String(s.justifica || '').toUpperCase();
+      if (justUpper.includes('RECHAZ') || justUpper.includes('INJUSTIFIC')) continue;
+      const normFrom = normalizeSisoDate(String(s.desde || s.fecha_desde || ''));
+      const normTo = normalizeSisoDate(String(s.hasta || s.fecha_hasta || ''));
+      if (normFrom && normTo && normFrom <= today && normTo >= today) {
+        const key =
+          String(s.nro_empleado ?? s.nroEmpleado ?? '').trim().toLowerCase() ||
+          String(s.dni || '').replace(/\D/g, '') ||
+          String(s.id);
+        absentAgentKeysToday.add(key);
+      }
+    }
+
     const longLicensesCount = this.getLongLicenses().length;
+
+    let lastSisoImportDate: string | null = this.sisoImports[0]?.fecha || null;
+    if (!lastSisoImportDate && this.sisoLicenses.length > 0) {
+      const dates = this.sisoLicenses
+        .map((s) => s.fechaImportacion || s.created_at)
+        .filter((d): d is string => Boolean(d))
+        .sort()
+        .reverse();
+      lastSisoImportDate = dates[0] || null;
+    }
 
     return {
       activeAgents,
       activeCargos,
       pendingRequests,
-      activeLicensesToday,
+      activeLicensesToday: absentAgentKeysToday.size,
       longLicensesCount,
       totalSisoLicenses: this.sisoLicenses.length,
       totalRequests: this.requests.length,
+      lastSisoImportDate,
     };
   }
 
@@ -3829,7 +4335,7 @@ class DataService {
     if (this.ausenciasFirestoreUnsub) return;
     try {
       this.ausenciasFirestoreUnsub = onSnapshot(
-        collection(db, 'system_settings'),
+        query(collection(db, 'system_settings'), where('estado', 'in', ['activa', 'anulada'])),
         (snap) => {
           const items: AusenciaModulo[] = [];
           snap.forEach((docSnap) => {
@@ -3875,7 +4381,9 @@ class DataService {
         msg.includes('could not find the table')
       ) {
         this.ausenciasStorageMode = 'firestore';
-        const snap = await getDocs(collection(db, 'system_settings'));
+        const snap = await getDocs(
+          query(collection(db, 'system_settings'), where('estado', 'in', ['activa', 'anulada']))
+        );
         const items: AusenciaModulo[] = [];
         snap.forEach((docSnap) => {
           if (docSnap.id.startsWith('ausmod_')) {

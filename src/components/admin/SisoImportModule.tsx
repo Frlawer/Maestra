@@ -35,6 +35,7 @@ export const SisoImportModule: React.FC = () => {
   // Mode: 'file' | 'paste'
   const [importMode, setImportMode] = useState<'file' | 'paste'>('file');
   const [pastedText, setPastedText] = useState<string>('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
 
   // Wizard / Import state (Section 22)
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -151,9 +152,10 @@ export const SisoImportModule: React.FC = () => {
   // Analyze Pasted Text Directly
   const handleAnalyzePastedText = () => {
     if (!pastedText.trim()) {
-      alert('Por favor ingrese o pegue el contenido CSV.');
+      setPasteError('Por favor ingrese o pegue el contenido CSV antes de analizar.');
       return;
     }
+    setPasteError(null);
     setFileName('Importacion_Manual_SISO.csv');
     setRawCsvText(pastedText);
     setImportResult(null);
@@ -355,9 +357,18 @@ export const SisoImportModule: React.FC = () => {
                 rows={7}
                 placeholder={`ID;NRO EMPLEADO;DNI;NOMBRE;EMAIL;TIPO;CARGA;DESDE;HASTA;DIAS;JUSTIFICA;COD LICENCIA;FECHA ALTA;AUDITOR;PATOLOGIA;FECHA AUDITORIA;MEDICO_INTERVINIENTE;MATRICULA_MEDICO_INTERVINIENTE;ESTABLECIMIENTOS O SECTOR\n1217795;39254;31020723;RAMIREZ, Andrea Julieta;andrea.julieta.ramirez@gmail.com;ENFERMEDAD;06-10-2026;05-10-2026;07-10-2026;3;SIN AUDITAR;7000 - PENDIENTE DE AUDITAR MEDICINA LABORAL;;\n1217634;45738;40035304;AgustÍn Maximiliano GUERRA;agusguerra97@gmail.com;ENFERMEDAD;05-10-2026;05-10-2026;06-10-2026;2;SIN AUDITAR;7000 - PENDIENTE DE AUDITAR MEDICINA LABORAL;;\n1217532;39624;39507139;FERNANDEZ PEREZ, Nahuel Gustavo;docentenahuelf@gmail.com;ENFERMEDAD;05-10-2026;05-10-2026;06-10-2026;2;JUSTIFICADO;4A - CORTO TRATAM.DOCENTE (Cód.RRHH: 2404A);;`}
                 value={pastedText}
-                onChange={(e) => setPastedText(e.target.value)}
+                onChange={(e) => {
+                  setPastedText(e.target.value);
+                  if (pasteError) setPasteError(null);
+                }}
                 className="w-full p-3.5 rounded-xl border border-slate-300 font-mono text-xs focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
               />
+              {pasteError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                  <span>{pasteError}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"

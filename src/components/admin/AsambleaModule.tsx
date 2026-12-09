@@ -18,7 +18,7 @@ import {
   Info,
   X
 } from 'lucide-react';
-import { dataService, calculateDaysBetween, formatDMY } from '../../services/dataService';
+import { dataService, calculateDaysBetween, formatDMY, normalizeSisoDate } from '../../services/dataService';
 import { Cargo, Puesto, Agent, LicenseRequest } from '../../types';
 
 export interface AsambleaItem {
@@ -123,8 +123,12 @@ export const AsambleaModule: React.FC = () => {
     });
 
     for (const lr of longRequests) {
-      // Buscar el agente y sus puestos asignados
-      const ag = agenteByLegajo.get(lr.employeeNumber.toLowerCase()) || agenteByDni.get(lr.agentDni.replace(/\D/g, ''));
+      // Buscar el agente y sus puestos asignados con resguardo de strings vacíos
+      const lrEmpKey = (lr.employeeNumber || '').trim().toLowerCase();
+      const lrDniKey = (lr.agentDni || '').replace(/\D/g, '');
+      const ag =
+        (lrEmpKey && agenteByLegajo.get(lrEmpKey)) ||
+        (lrDniKey && agenteByDni.get(lrDniKey));
       if (ag && ag.posts) {
         for (const post of ag.posts) {
           const puesto = puestos.find((p) => p.id === post.id);
@@ -157,17 +161,21 @@ export const AsambleaModule: React.FC = () => {
       }
     }
 
-    // B) Licencias Médicas de Larga Duración en SISO (para cargos donde el docente titular tiene licencia vigente >15 días)
+    // B) Licencias Médicas de Larga Duración en SISO (normalizando DD-MM-YYYY -> YYYY-MM-DD)
     for (const s of sisoLicenses) {
       const sDias = parseInt(String(s.dias), 10);
       if (!isNaN(sDias) && sDias >= 15) {
-        // Verificar si la licencia está vigente o próxima
-        const desde = s.desde || s.fecha_desde || '';
-        const hasta = s.hasta || s.fecha_hasta || '';
-        if (hasta >= today) {
-          const ag = (s.nroEmpleado && agenteByLegajo.get(s.nroEmpleado.toLowerCase())) || 
-                     (s.dni && agenteByDni.get(s.dni.replace(/\D/g, '')));
-          
+        const desdeRaw = String(s.desde || s.fecha_desde || '');
+        const hastaRaw = String(s.hasta || s.fecha_hasta || '');
+        const desdeNorm = normalizeSisoDate(desdeRaw);
+        const hastaNorm = normalizeSisoDate(hastaRaw);
+        if (hastaNorm && hastaNorm >= today) {
+          const sEmpKey = String(s.nroEmpleado || s.nro_empleado || '').trim().toLowerCase();
+          const sDniKey = String(s.dni || '').replace(/\D/g, '');
+          const ag =
+            (sEmpKey && agenteByLegajo.get(sEmpKey)) ||
+            (sDniKey && agenteByDni.get(sDniKey));
+
           if (ag && ag.posts && ag.posts.length > 0) {
             for (const post of ag.posts) {
               const puesto = puestos.find((p) => p.id === post.id);
@@ -188,10 +196,10 @@ export const AsambleaModule: React.FC = () => {
                     tipoDisponibilidad: 'LICENCIA_LARGA',
                     motivoDetalle: `Licencia Médica SISO (${sDias} días - ${s.tipo})`,
                     docenteTitular: s.nombre,
-                    docenteLegajo: s.nroEmpleado,
+                    docenteLegajo: String(s.nroEmpleado || s.nro_empleado || ''),
                     docenteDni: s.dni,
-                    licenciaDesde: desde,
-                    licenciaHasta: hasta,
+                    licenciaDesde: desdeNorm || desdeRaw,
+                    licenciaHasta: hastaNorm || hastaRaw,
                     licenciaDias: sDias,
                     licenciaCodigo: String(s.codLicencia || s.cod_licencia || 'SISO'),
                     licenciaTipo: s.tipo,
@@ -205,11 +213,13 @@ export const AsambleaModule: React.FC = () => {
     }
 
     return items.sort((a, b) => {
-      // Vacantes primero, luego por curso y secuencia
+      // Vacantes primero, luego por cargo_id y secuencia
       if (a.tipoDisponibilidad !== b.tipoDisponibilidad) {
         return a.tipoDisponibilidad === 'VACANTE' ? -1 : 1;
       }
-      return a.cargo_id - b.cargo_id;
+      const idDiff = (a.cargo_id || Number.MAX_SAFE_INTEGER) - (b.cargo_id || Number.MAX_SAFE_INTEGER);
+      if (idDiff !== 0) return idDiff;
+      return String(a.secuencia || '').localeCompare(String(b.secuencia || ''), undefined, { numeric: true });
     });
   }, [syncVersion]);
 
@@ -337,7 +347,7 @@ export const AsambleaModule: React.FC = () => {
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
             Total a Ofrecer
           </span>
-          <span className="text-2xl font-black text-slate-900 block mt-1">
+          <span className="text-2xl font-black text-slate-900 block mt-1 tabular-nums">
             {asambleaItems.length}
           </span>
           <span className="text-[11px] text-slate-400 mt-0.5 block">
@@ -350,7 +360,7 @@ export const AsambleaModule: React.FC = () => {
             <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
             <span>Vacantes Puras</span>
           </span>
-          <span className="text-2xl font-black text-amber-900 block mt-1">
+          <span className="text-2xl font-black text-amber-900 block mt-1 tabular-nums">
             {totalVacantes}
           </span>
           <span className="text-[11px] text-amber-700/80 mt-0.5 block">
@@ -363,7 +373,7 @@ export const AsambleaModule: React.FC = () => {
             <Clock className="w-3.5 h-3.5 text-blue-600" />
             <span>Licencias Largas</span>
           </span>
-          <span className="text-2xl font-black text-blue-900 block mt-1">
+          <span className="text-2xl font-black text-blue-900 block mt-1 tabular-nums">
             {totalLicenciasLargas}
           </span>
           <span className="text-[11px] text-blue-700/80 mt-0.5 block">
@@ -375,7 +385,7 @@ export const AsambleaModule: React.FC = () => {
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
             Horas Cátedra
           </span>
-          <span className="text-2xl font-black text-slate-900 block mt-1">
+          <span className="text-2xl font-black text-slate-900 block mt-1 tabular-nums">
             {totalHoras}
           </span>
           <span className="text-[11px] text-slate-400 mt-0.5 block">

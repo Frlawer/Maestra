@@ -52,6 +52,9 @@ export const AgentesModule: React.FC = () => {
     lugarNacimiento: '',
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const [pendingToggleAgent, setPendingToggleAgent] = useState<Agent | null>(null);
+  const [isToggling, setIsToggling] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const refreshAgents = () => {
     setAgents(dataService.getAgents());
@@ -170,19 +173,27 @@ export const AgentesModule: React.FC = () => {
   };
 
   // Section 4 & 21: "Desactivar agente sin eliminar su historial"
-  const handleToggleActive = async (agent: Agent) => {
-    const actionVerb = agent.activo ? 'desactivar' : 'activar';
-    const confirmMsg = `¿Está seguro de que desea ${actionVerb} al agente ${agent.fullName}? Su historial laboral y solicitudes permanecerán intactos en el sistema.`;
-    if (window.confirm(confirmMsg)) {
-      try {
-        await dataService.toggleAgentActive(agent.id, !agent.activo);
-        refreshAgents();
-        if (viewingAgent?.id === agent.id) {
-          setViewingAgent({ ...agent, activo: !agent.activo });
-        }
-      } catch (err: any) {
-        alert(err.message || 'Error al actualizar el estado del agente.');
+  const handleToggleActive = (agent: Agent) => {
+    setActionError(null);
+    setPendingToggleAgent(agent);
+  };
+
+  const confirmToggleActive = async () => {
+    if (!pendingToggleAgent) return;
+    setIsToggling(true);
+    setActionError(null);
+    try {
+      await dataService.toggleAgentActive(pendingToggleAgent.id, !pendingToggleAgent.activo);
+      refreshAgents();
+      if (viewingAgent?.id === pendingToggleAgent.id) {
+        setViewingAgent({ ...pendingToggleAgent, activo: !pendingToggleAgent.activo });
       }
+      setPendingToggleAgent(null);
+    } catch (err: any) {
+      setActionError(err.message || 'Error al actualizar el estado del agente.');
+      setPendingToggleAgent(null);
+    } finally {
+      setIsToggling(false);
     }
   };
 
@@ -247,11 +258,28 @@ export const AgentesModule: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100">
+        <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100 tabular-nums">
           <span>Agentes encontrados: <strong>{filteredAgents.length}</strong></span>
           <span className="font-mono text-[11px] text-slate-400">Total registrados: {agents.length}</span>
         </div>
       </div>
+
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm rounded-xl flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
+            <span>{actionError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-red-500 hover:text-red-700 p-1"
+            title="Cerrar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Agents Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -534,6 +562,69 @@ export const AgentesModule: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMATION MODAL FOR AGENT ACTIVATION/DEACTIVATION */}
+      {pendingToggleAgent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          onClick={() => !isToggling && setPendingToggleAgent(null)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  pendingToggleAgent.activo ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'
+                }`}
+              >
+                {pendingToggleAgent.activo ? <UserX className="w-5 h-5" /> : <UserCheck className="w-5 h-5" />}
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-slate-900">
+                  {pendingToggleAgent.activo ? 'Desactivar Agente' : 'Activar Agente'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {pendingToggleAgent.fullName} (Legajo {pendingToggleAgent.employeeNumber})
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              ¿Está seguro de que desea {pendingToggleAgent.activo ? 'desactivar' : 'activar'} al agente{' '}
+              <strong>{pendingToggleAgent.fullName}</strong>? Su historial laboral y solicitudes permanecerán intactos en el sistema.
+            </p>
+
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isToggling}
+                onClick={() => setPendingToggleAgent(null)}
+                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isToggling}
+                onClick={confirmToggleActive}
+                className={`flex-1 py-2.5 px-4 rounded-xl text-white text-xs sm:text-sm font-bold shadow-md transition-colors ${
+                  pendingToggleAgent.activo
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {isToggling
+                  ? 'Procesando...'
+                  : pendingToggleAgent.activo
+                  ? 'Sí, desactivar'
+                  : 'Sí, activar'}
+              </button>
+            </div>
           </div>
         </div>
       )}

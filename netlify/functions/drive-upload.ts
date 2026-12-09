@@ -14,16 +14,136 @@ const ALLOWED_FOLDERS = new Set([
   '1WXKwjHBvDPosGtX9XLohkEq_tOk224Kv', // Constancias
 ]);
 
-function jsonResponse(body: unknown, status = 200): Response {
+const ALLOWED_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+const DEFAULT_SUPABASE_URL = 'https://xqwhiuvtsptpkubgfpfj.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_2ErGc8P23F8k754VrCrL4g_t7EkLNyG';
+
+function getAllowedOrigin(req: Request): string | null {
+  const origin = req.headers.get('origin');
+  if (!origin) return null;
+
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const normalizedOrigin = origin.replace(/\/+$/, '');
+  const reqHost = req.headers.get('host');
+  if (reqHost && (normalizedOrigin === `https://${reqHost}` || normalizedOrigin === `http://${reqHost}`)) {
+    return normalizedOrigin;
+  }
+
+  if (envOrigins.includes(normalizedOrigin)) {
+    return normalizedOrigin;
+  }
+
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin)) {
+    return normalizedOrigin;
+  }
+
+  return null;
+}
+
+function jsonResponse(req: Request, body: unknown, status = 200): Response {
+  const allowedOrigin = getAllowedOrigin(req);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+  }
+
   return new Response(JSON.stringify(body), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    },
+    headers,
   });
+}
+
+function sanitizeFileName(rawName: string): string {
+  const cleaned = rawName
+    .replace(/[\\/\0\r\n]+/g, '_')
+    .replace(/\.\.+/g, '.')
+    .trim();
+  return (cleaned || 'archivo').slice(0, 180);
+}
+
+async function verifySuperadminRequest(req: Request): Promise<{ ok: boolean; status: number; error?: string }> {
+  const authHeader = req.headers.get('authorization') || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const jwt = match?.[1]?.trim();
+
+  if (!jwt) {
+    return { ok: false, status: 401, error: 'Se requiere sesión de Superadmin autenticada.' };
+  }
+
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+  const apiKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    DEFAULT_SUPABASE_ANON_KEY;
+
+  try {
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        apikey: apiKey,
+      },
+    });
+
+    if (!userRes.ok) {
+      return { ok: false, status: 401, error: 'Token de sesión inválido o expirado.' };
+    }
+
+    const authUser: any = await userRes.json();
+    const uid = authUser?.id;
+    const email = (authUser?.email || '').trim().toLowerCase();
+    if (!uid) {
+      return { ok: false, status: 401, error: 'Usuario de sesión inválido.' };
+    }
+
+    const queryAuthToken = process.env.SUPABASE_SERVICE_ROLE_KEY ? apiKey : jwt;
+    const filter = email
+      ? `or=(auth_uid.eq.${encodeURIComponent(uid)},email.ilike.${encodeURIComponent(email)})`
+      : `auth_uid.eq.${encodeURIComponent(uid)}`;
+
+    const profileRes = await fetch(
+      `${supabaseUrl}/rest/v1/users?select=role,active&${filter}&limit=1`,
+      {
+        headers: {
+          Authorization: `Bearer ${queryAuthToken}`,
+          apikey: apiKey,
+        },
+      }
+    );
+
+    if (!profileRes.ok) {
+      return { ok: false, status: 403, error: 'No se pudo verificar el rol del usuario.' };
+    }
+
+    const profiles: any[] = await profileRes.json();
+    const profile = Array.isArray(profiles) ? profiles[0] : null;
+    if (!profile || profile.active === false || profile.role !== 'superadmin') {
+      return { ok: false, status: 403, error: 'Acceso denegado: se requiere rol Superadmin activo.' };
+    }
+
+    return { ok: true, status: 200 };
+  } catch {
+    return { ok: false, status: 500, error: 'Error verificando credenciales en el servidor.' };
+  }
 }
 
 function base64UrlEncode(input: string | Buffer): string {
@@ -109,40 +229,64 @@ async function getGoogleAccessToken(): Promise<string> {
 }
 
 export default async function handler(req: Request): Promise<Response> {
+  const originHeader = req.headers.get('origin');
+  if (originHeader && !getAllowedOrigin(req)) {
+    return new Response(JSON.stringify({ error: 'Origen no autorizado.' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
   if (req.method === 'OPTIONS') {
-    return jsonResponse({ ok: true }, 204);
+    return jsonResponse(req, { ok: true }, 204);
   }
 
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Método no permitido' }, 405);
+    return jsonResponse(req, { error: 'Método no permitido' }, 405);
   }
 
   try {
     const payload = (await req.json()) as DrivePayload;
     const action = payload.action || 'upload';
+
+    if (action === 'list' || action === 'delete') {
+      const authCheck = await verifySuperadminRequest(req);
+      if (!authCheck.ok) {
+        return jsonResponse(req, { error: authCheck.error }, authCheck.status);
+      }
+    }
+
     const accessToken = await getGoogleAccessToken();
 
     if (action === 'upload') {
       const { folderId, fileName, mimeType, base64Data } = payload;
       if (!folderId || !ALLOWED_FOLDERS.has(folderId)) {
-        return jsonResponse({ error: 'Carpeta de Google Drive no autorizada.' }, 400);
+        return jsonResponse(req, { error: 'Carpeta de Google Drive no autorizada.' }, 400);
       }
       if (!fileName || !base64Data) {
-        return jsonResponse({ error: 'Nombre de archivo y contenido son requeridos.' }, 400);
+        return jsonResponse(req, { error: 'Nombre de archivo y contenido son requeridos.' }, 400);
       }
 
-      const boundary = `cpem25_boundary_${Date.now()}`;
-      const metadataPart = JSON.stringify({
-        name: fileName,
-        parents: [folderId],
-        mimeType: mimeType || 'application/octet-stream',
-      });
+      const normalizedMime = (mimeType || '').toLowerCase().trim();
+      if (!ALLOWED_MIME_TYPES.has(normalizedMime)) {
+        return jsonResponse(req, { error: 'Tipo de archivo no permitido.' }, 400);
+      }
 
       const fileBuffer = Buffer.from(base64Data, 'base64');
+      if (fileBuffer.byteLength === 0 || fileBuffer.byteLength > MAX_UPLOAD_BYTES) {
+        return jsonResponse(req, { error: 'El archivo excede el tamaño máximo permitido (15 MB).' }, 400);
+      }
+
+      const safeFileName = sanitizeFileName(fileName);
+      const boundary = `cpem25_boundary_${Date.now()}`;
+      const metadataPart = JSON.stringify({
+        name: safeFileName,
+        parents: [folderId],
+        mimeType: normalizedMime,
+      });
+
       const bodyPrefix = Buffer.from(
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n--${boundary}\r\nContent-Type: ${
-          mimeType || 'application/octet-stream'
-        }\r\n\r\n`,
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n--${boundary}\r\nContent-Type: ${normalizedMime}\r\n\r\n`,
         'utf-8'
       );
       const bodySuffix = Buffer.from(`\r\n--${boundary}--`, 'utf-8');
@@ -165,7 +309,7 @@ export default async function handler(req: Request): Promise<Response> {
         throw new Error(uploadData?.error?.message || uploadRes.statusText);
       }
 
-      return jsonResponse({
+      return jsonResponse(req, {
         fileId: uploadData.id,
         name: uploadData.name,
         webViewLink: uploadData.webViewLink || `https://drive.google.com/file/d/${uploadData.id}/view`,
@@ -175,7 +319,7 @@ export default async function handler(req: Request): Promise<Response> {
     if (action === 'list') {
       const { folderId } = payload;
       if (!folderId || !ALLOWED_FOLDERS.has(folderId)) {
-        return jsonResponse({ error: 'Carpeta de Google Drive no autorizada.' }, 400);
+        return jsonResponse(req, { error: 'Carpeta de Google Drive no autorizada.' }, 400);
       }
       const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
       const listRes = await fetch(
@@ -199,14 +343,35 @@ export default async function handler(req: Request): Promise<Response> {
         size: f.size ? `${(parseInt(f.size, 10) / 1024).toFixed(1)} KB` : undefined,
       }));
 
-      return jsonResponse({ files });
+      return jsonResponse(req, { files });
     }
 
     if (action === 'delete') {
       const { fileId } = payload;
-      if (!fileId) {
-        return jsonResponse({ error: 'fileId requerido.' }, 400);
+      if (!fileId || !/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+        return jsonResponse(req, { error: 'fileId inválido o requerido.' }, 400);
       }
+
+      // Verify parent folder membership before deleting
+      const metaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,parents`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      );
+      if (!metaRes.ok) {
+        return jsonResponse(req, { error: 'Archivo no encontrado en Google Drive.' }, 404);
+      }
+      const meta: any = await metaRes.json();
+      const parents: string[] = Array.isArray(meta?.parents) ? meta.parents : [];
+      if (!parents.some((p) => ALLOWED_FOLDERS.has(p))) {
+        return jsonResponse(
+          req,
+          { error: 'El archivo no pertenece a las carpetas institucionales autorizadas.' },
+          403
+        );
+      }
+
       const delRes = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
         {
@@ -214,12 +379,16 @@ export default async function handler(req: Request): Promise<Response> {
           headers: { Authorization: `Bearer ${accessToken}` },
         }
       );
-      return jsonResponse({ success: delRes.ok });
+      return jsonResponse(req, { success: delRes.ok });
     }
 
-    return jsonResponse({ error: 'Acción no soportada.' }, 400);
+    return jsonResponse(req, { error: 'Acción no soportada.' }, 400);
   } catch (err: any) {
     console.error('Error en drive-upload function:', err);
-    return jsonResponse({ error: err?.message || 'Error interno subiendo a Google Drive.' }, 500);
+    return jsonResponse(
+      req,
+      { error: err?.message || 'Error interno subiendo a Google Drive.' },
+      500
+    );
   }
 }

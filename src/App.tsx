@@ -64,17 +64,21 @@ export default function App() {
   const [isDbConnected, setIsDbConnected] = useState<boolean>(() => dataService.getIsLoaded());
 
   // Private login form state for /admin or /dashboard
-  const [adminEmail, setAdminEmail] = useState('cpem25oficial@gmail.com');
-  const [adminPassword, setAdminPassword] = useState('admin123');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
   const [isAdminLoggingIn, setIsAdminLoggingIn] = useState(false);
 
   useEffect(() => {
-    // Initialize data service directly with Supabase
+    // Initialize data service & Supabase Auth session
     dataService.initialize().then(() => setIsDbConnected(true));
+    authService.initialize().then((u) => setCurrentUser(u));
 
-    const unsub = dataService.subscribe(() => {
+    const unsubData = dataService.subscribe(() => {
       setIsDbConnected(true);
+    });
+    const unsubAuth = authService.subscribe(() => {
+      setCurrentUser(authService.getCurrentUser());
     });
 
     // Listen to browser URL changes (back/forward and hash changes)
@@ -96,7 +100,8 @@ export default function App() {
     window.addEventListener('popstate', handleLocationChange);
     window.addEventListener('hashchange', handleLocationChange);
     return () => {
-      unsub();
+      unsubData();
+      unsubAuth();
       window.removeEventListener('popstate', handleLocationChange);
       window.removeEventListener('hashchange', handleLocationChange);
     };
@@ -152,30 +157,37 @@ export default function App() {
     handleSelectPublicTab('nuevo-agente');
   };
 
-  const handleAdminLoginSubmit = (e: React.FormEvent) => {
+  const handleAdminLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsAdminLoggingIn(true);
     setAdminLoginError(null);
 
-    const res = authService.login(adminEmail, adminPassword);
-    setIsAdminLoggingIn(false);
-
-    if (res.success && res.user) {
-      setCurrentUser(res.user);
-      if (res.user.role === 'visitante') {
-        alert('Rol Visitante: Solo posee acceso al Frontend Público.');
-        navigateToPublic();
+    try {
+      const res = await authService.login(adminEmail, adminPassword);
+      if (res.success && res.user) {
+        setCurrentUser(res.user);
+        setAdminPassword('');
+        if (res.user.role === 'visitante') {
+          setAdminLoginError(
+            'Rol Visitante: su cuenta solo posee permisos para el Portal Público de Agentes.'
+          );
+          await authService.logout();
+          setCurrentUser(null);
+        } else {
+          setViewMode('admin');
+        }
       } else {
-        setViewMode('admin');
+        setAdminLoginError(res.error || 'Credenciales administrativas inválidas.');
       }
-    } else {
-      setAdminLoginError(res.error || 'Credenciales administrativas inválidas.');
+    } finally {
+      setIsAdminLoggingIn(false);
     }
   };
 
-  const handleLogout = () => {
-    authService.logout();
+  const handleLogout = async () => {
+    await authService.logout();
     setCurrentUser(null);
+    setAdminPassword('');
     navigateToPublic();
   };
 

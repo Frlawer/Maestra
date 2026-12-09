@@ -59,6 +59,7 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteSuccessMsg, setDeleteSuccessMsg] = useState<string | null>(null);
+  const [listActionError, setListActionError] = useState<string | null>(null);
 
   // Justification Modal state (Para adjuntar comprobante a licencia autorizada)
   const [requestToJustify, setRequestToJustify] = useState<LicenseRequest | null>(null);
@@ -145,7 +146,8 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
           driveUrl: driveRes?.webViewLink,
           driveFileId: driveRes?.fileId,
         },
-        justifyObservacion
+        justifyObservacion,
+        agentInfo?.dni
       );
 
       setDeleteSuccessMsg(`¡Licencia ${requestToJustify.id} justificada con éxito! El comprobante fue resguardado correctamente.`);
@@ -292,9 +294,10 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
 
   const openDeleteModal = (req: LicenseRequest) => {
     if (!canDeleteRequest(req.status)) {
-      alert(`No es posible eliminar una solicitud en estado "${req.status}". Únicamente pueden eliminarse solicitudes en estado Pendiente o Rechazada.`);
+      setListActionError(`No es posible eliminar una solicitud en estado "${req.status}". Únicamente pueden eliminarse solicitudes en estado Pendiente o Rechazada.`);
       return;
     }
+    setListActionError(null);
     setRequestToDelete(req);
     setDeleteReason('');
     setDeleteError(null);
@@ -310,7 +313,8 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
       await dataService.deleteLicenseRequest(
         requestToDelete.id,
         activeEmployeeNumber,
-        deleteReason || 'Eliminada a solicitud del agente desde el portal'
+        deleteReason || 'Eliminada a solicitud del agente desde el portal',
+        agentInfo?.dni
       );
 
       setDeleteSuccessMsg(`La solicitud ${requestToDelete.id} ha sido eliminada correctamente.`);
@@ -444,6 +448,18 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
                 {deleteSuccessMsg}
               </span>
               <button onClick={() => setDeleteSuccessMsg(null)} className="text-emerald-600 hover:text-emerald-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {listActionError && (
+            <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm rounded-xl flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                <span>{listActionError}</span>
+              </span>
+              <button onClick={() => setListActionError(null)} className="text-red-500 hover:text-red-700">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -643,9 +659,11 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
                             <strong>Licencia Justificada:</strong> Comprobante adjunto ({req.justificationName || 'Certificado presentado'}).
                           </span>
                         </div>
-                        {req.justificationDataUrl && (
+                        {(req.justificationDataUrl || req.justificationDriveFileId) && (
                           <a
-                            href={req.justificationDataUrl}
+                            href={req.justificationDataUrl || getDriveDownloadUrl(req.justificationDriveFileId!)}
+                            target="_blank"
+                            rel="noreferrer"
                             download={req.justificationName || 'comprobante.pdf'}
                             className="text-emerald-700 hover:text-emerald-950 font-bold underline text-[11px] flex items-center gap-1"
                           >
@@ -1068,7 +1086,7 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
               )}
 
               {uploadProgressText && (
-                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center gap-2 text-xs text-blue-900 animate-pulse">
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center gap-2 text-xs text-blue-900">
                   <span className="animate-spin inline-block w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full shrink-0" />
                   <span className="font-semibold">{uploadProgressText}</span>
                 </div>

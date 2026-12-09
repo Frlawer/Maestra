@@ -183,6 +183,7 @@ export interface HistorialEstadoSolicitud {
 
 export interface LicenseRequest {
   id: string;
+  solicitud_licencia_id?: number;
   employeeNumber: string;
   agentName: string;
   agentDni: string;

@@ -28,6 +28,15 @@ export const MODULOS_TARDE: ModuloPreset[] = [
   { numero: 7, nombre: '7° Bloque (17:50 - 18:30)', corto: '7° Mód.', horaIngreso: '17:50', horaSalida: '18:30' },
 ];
 
+export const MODULOS_VESPERTINO: ModuloPreset[] = [
+  { numero: 1, nombre: '1° Bloque (18:00 - 18:40)', corto: '1° Mód.', horaIngreso: '18:00', horaSalida: '18:40' },
+  { numero: 2, nombre: '2° Bloque (18:40 - 19:20)', corto: '2° Mód.', horaIngreso: '18:40', horaSalida: '19:20' },
+  { numero: 3, nombre: '3° Bloque (19:30 - 20:10)', corto: '3° Mód.', horaIngreso: '19:30', horaSalida: '20:10' },
+  { numero: 4, nombre: '4° Bloque (20:10 - 20:50)', corto: '4° Mód.', horaIngreso: '20:10', horaSalida: '20:50' },
+  { numero: 5, nombre: '5° Bloque (21:00 - 21:40)', corto: '5° Mód.', horaIngreso: '21:00', horaSalida: '21:40' },
+  { numero: 6, nombre: '6° Bloque (21:40 - 22:20)', corto: '6° Mód.', horaIngreso: '21:40', horaSalida: '22:20' },
+];
+
 const JS_DAY_TO_DIA_SEMANA: Record<number, DiaSemana | null> = {
   0: null, // Domingo
   1: 'Lunes',
@@ -112,7 +121,12 @@ export function describeCargoSlot(
 
   const startMin = timeToMinutes(horario.horaIngreso);
   const endMin = timeToMinutes(horario.horaSalida);
-  const presets = cargo.turno === 'Tarde' ? MODULOS_TARDE : MODULOS_MANANA;
+  const presets =
+    cargo.turno === 'Tarde' || cargo.turno_codigo === 'T'
+      ? MODULOS_TARDE
+      : cargo.turno === 'Vespertino' || cargo.turno_codigo === 'V'
+      ? MODULOS_VESPERTINO
+      : MODULOS_MANANA;
 
   const matchedMods = presets.filter((slot) => {
     const sMin = timeToMinutes(slot.horaIngreso);

@@ -185,16 +185,23 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
       });
   }, [agent, puestos, cargos]);
 
-  const agentReqs = dataService
-    .getRequests()
-    .filter((r) => r.employeeNumber.toLowerCase() === agent.employeeNumber.toLowerCase());
+  const empLower = (agent.employeeNumber || '').trim().toLowerCase();
+  const dniDigits = (agent.dni || '').replace(/\D/g, '');
 
-  const sisoList = dataService
-    .getSisoLicenses()
-    .filter(
-      (s) =>
-        s.nroEmpleado.toLowerCase() === agent.employeeNumber.toLowerCase() || s.dni === agent.dni
-    );
+  const agentReqs = empLower
+    ? dataService
+        .getRequests()
+        .filter((r) => (r.employeeNumber || '').trim().toLowerCase() === empLower)
+    : [];
+
+  const sisoList =
+    empLower || dniDigits
+      ? dataService.getSisoLicenses().filter((s) => {
+          const sEmp = (s.nroEmpleado || '').trim().toLowerCase();
+          const sDni = (s.dni || '').replace(/\D/g, '');
+          return (empLower !== '' && sEmp === empLower) || (dniDigits !== '' && sDni === dniDigits);
+        })
+      : [];
 
   return (
     <div
@@ -215,7 +222,7 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
               <h3 className="font-bold text-base sm:text-lg text-slate-900 leading-tight truncate">
                 {agent.fullName}
               </h3>
-              <div className="text-xs text-slate-500 font-mono mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                 <span>Legajo: {agent.employeeNumber}</span>
                 <span>DNI: {agent.dni}</span>
                 <span className={agent.activo ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>

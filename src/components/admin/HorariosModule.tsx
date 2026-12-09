@@ -130,18 +130,30 @@ export const HorariosModule: React.FC = () => {
     return unsub;
   }, []);
 
-  // Map of cargoId to assigned Docente info
+  // Map of cargoId to assigned Docente(s) info
   const docentesMap = useMemo(() => {
     const map = new Map<string, { nombre: string; legajo: string; situacion: string }>();
     for (const p of puestos) {
       if (p.agentesAsignados && p.agentesAsignados.length > 0) {
-        const asig = p.agentesAsignados[0];
-        const ag = agents.find((a) => a.id === asig.agenteId);
-        if (ag) {
+        const sorted = [...p.agentesAsignados].sort((a, b) => a.orden - b.orden);
+        const resolved = sorted.flatMap((asig) => {
+          const ag = agents.find((a) => a.id === asig.agenteId);
+          return ag
+            ? [
+                {
+                  nombre: `${ag.apellidos}, ${ag.nombres}`,
+                  legajo: String(ag.legajo || ag.employeeNumber || ''),
+                  situacion: String(asig.situacionRevista || 'Interino'),
+                },
+              ]
+            : [];
+        });
+
+        if (resolved.length > 0) {
           map.set(p.cargoId, {
-            nombre: `${ag.apellidos}, ${ag.nombres}`,
-            legajo: String(ag.legajo || ag.employeeNumber || ''),
-            situacion: asig.situacionRevista || 'Interino'
+            nombre: resolved.map((r) => r.nombre).join(' / '),
+            legajo: resolved.map((r) => r.legajo).filter(Boolean).join(', '),
+            situacion: resolved[0].situacion,
           });
         }
       }
@@ -384,15 +396,23 @@ export const HorariosModule: React.FC = () => {
 
   // Timetable grid data calculation (solo horarios regulares de clase; articulación no se muestra en la parrilla)
   const gridData = useMemo(() => {
-    // Cargos matching selected curso and division
-    const matchingCargos = cargos.filter((c) => {
+    // Cargos matching selected curso, division y turno (educación física puede estar en contraturno)
+    const courseDivCargos = cargos.filter((c) => {
       const matchCurso = c.curso === gridCurso || c.curso_raw === gridCurso.replace('°', '');
       const matchDiv = c.seccion === gridDivision || c.seccion_raw === gridDivision.replace('Div. ', '');
       return matchCurso && matchDiv;
     });
 
-    const efCargos = matchingCargos.filter(isEducacionFisica);
-    const regularCargos = matchingCargos.filter((c) => !isEducacionFisica(c));
+    const efCargos = courseDivCargos.filter(isEducacionFisica);
+    const regularCargos = courseDivCargos.filter((c) => {
+      if (isEducacionFisica(c)) return false;
+      const turnoNorm = c.turno || 'Mañana';
+      if (gridTurno === 'Mañana') return turnoNorm === 'Mañana' || c.turno_codigo === 'M';
+      if (gridTurno === 'Tarde') return turnoNorm === 'Tarde' || c.turno_codigo === 'T';
+      if (gridTurno === 'Vespertino') return turnoNorm === 'Vespertino' || c.turno_codigo === 'V';
+      return turnoNorm === gridTurno;
+    });
+    const matchingCargos = [...regularCargos, ...efCargos];
 
     const isTarde = gridTurno === 'Tarde';
     const isVesper = gridTurno === 'Vespertino';
@@ -505,7 +525,7 @@ export const HorariosModule: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider">Total Cargos</span>
             <Layers className="w-4 h-4 text-blue-500" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{stats.total}</div>
+          <div className="text-2xl font-black text-slate-900 tabular-nums">{stats.total}</div>
           <div className="text-[11px] text-slate-500 mt-0.5">Planta de cargos del CPEM</div>
         </div>
 
@@ -514,7 +534,7 @@ export const HorariosModule: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider">Con Horario</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-black text-emerald-700">{stats.conHorario}</div>
+          <div className="text-2xl font-black text-emerald-700 tabular-nums">{stats.conHorario}</div>
           <div className="text-[11px] text-emerald-600/80 mt-0.5">
             {Math.round((stats.conHorario / (stats.total || 1)) * 100)}% de cobertura regular
           </div>
@@ -529,7 +549,7 @@ export const HorariosModule: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider">Sin Horario</span>
             <AlertCircle className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="text-2xl font-black text-amber-700">{stats.sinHorario}</div>
+          <div className="text-2xl font-black text-amber-700 tabular-nums">{stats.sinHorario}</div>
           <div className="text-[11px] text-amber-700 font-medium mt-0.5 flex items-center gap-1">
             <span>Pendientes de asignación</span>
             <ArrowRight className="w-3 h-3" />
@@ -545,7 +565,7 @@ export const HorariosModule: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider">Con Articulación</span>
             <Network className="w-4 h-4 text-purple-600" />
           </div>
-          <div className="text-2xl font-black text-purple-700">{stats.conArticulacion}</div>
+          <div className="text-2xl font-black text-purple-700 tabular-nums">{stats.conArticulacion}</div>
           <div className="text-[11px] text-purple-600/80 mt-0.5">Espacios pedagógicos integrados</div>
         </div>
 
@@ -554,7 +574,7 @@ export const HorariosModule: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider">Bloques Semanales</span>
             <Clock className="w-4 h-4 text-blue-500" />
           </div>
-          <div className="text-2xl font-black text-slate-800">{stats.totalBloques}</div>
+          <div className="text-2xl font-black text-slate-800 tabular-nums">{stats.totalBloques}</div>
           <div className="text-[11px] text-slate-500 mt-0.5">Módulos de clase asignados</div>
         </div>
       </div>

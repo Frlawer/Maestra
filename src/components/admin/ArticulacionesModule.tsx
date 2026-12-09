@@ -17,16 +17,28 @@ import {
   CalendarClock
 } from 'lucide-react';
 import { dataService } from '../../services/dataService';
-import { Cargo, Agent, Puesto } from '../../types';
+import { Cargo, Agent, Puesto, AreaDisciplinar } from '../../types';
 
 interface AreaCurricular {
   id: string;
+  area_id?: number;
   nombre: string;
+  siglas?: string;
   descripcion: string;
   color: string;
   bgLight: string;
   materiasBase: string[];
 }
+
+const AREA_COLOR_PALETTE = [
+  { color: 'text-emerald-700 border-emerald-300', bgLight: 'bg-emerald-50/70' },
+  { color: 'text-amber-700 border-amber-300', bgLight: 'bg-amber-50/70' },
+  { color: 'text-purple-700 border-purple-300', bgLight: 'bg-purple-50/70' },
+  { color: 'text-blue-700 border-blue-300', bgLight: 'bg-blue-50/70' },
+  { color: 'text-rose-700 border-rose-300', bgLight: 'bg-rose-50/70' },
+  { color: 'text-indigo-700 border-indigo-300', bgLight: 'bg-indigo-50/70' },
+  { color: 'text-cyan-700 border-cyan-300', bgLight: 'bg-cyan-50/70' },
+];
 
 const AREAS_CURRICULARES: AreaCurricular[] = [
   {
@@ -87,39 +99,79 @@ export const ArticulacionesModule: React.FC = () => {
   const [cargos, setCargos] = useState<Cargo[]>(() => dataService.getCargos());
   const [puestos, setPuestos] = useState<Puesto[]>(() => dataService.getPuestos());
   const [agentes, setAgentes] = useState<Agent[]>(() => dataService.getAgents());
+  const [dbAreas, setDbAreas] = useState<AreaDisciplinar[]>(() => dataService.getAreas());
 
   useEffect(() => {
     const sync = () => {
       setCargos(dataService.getCargos());
       setPuestos(dataService.getPuestos());
       setAgentes(dataService.getAgents());
+      setDbAreas(dataService.getAreas());
     };
     sync();
     return dataService.subscribe(sync);
   }, []);
 
-  // Map cargoId to docente assigned
+  // Build unified list of areas: prioritize DB areas when present, fallback to AREAS_CURRICULARES
+  const displayAreas = useMemo<AreaCurricular[]>(() => {
+    if (dbAreas.length === 0) return AREAS_CURRICULARES;
+    return dbAreas.map((a, idx) => {
+      const palette = AREA_COLOR_PALETTE[idx % AREA_COLOR_PALETTE.length];
+      const fallbackMatch = AREAS_CURRICULARES.find(
+        (fc) => fc.nombre.toLowerCase() === a.descripcion.toLowerCase()
+      );
+      return {
+        id: `area-${a.area_id}`,
+        area_id: a.area_id,
+        nombre: a.descripcion,
+        siglas: a.siglas,
+        descripcion: fallbackMatch?.descripcion || (a.siglas ? `Área disciplinar (${a.siglas})` : 'Área disciplinar institucional'),
+        color: palette.color,
+        bgLight: palette.bgLight,
+        materiasBase: fallbackMatch?.materiasBase || [],
+      };
+    });
+  }, [dbAreas]);
+
+  // Map cargoId to all assigned docentes
   const puestosMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of puestos) {
       if (p.agentesAsignados.length > 0) {
-        const agId = p.agentesAsignados[0].agenteId;
-        const ag = agentes.find((a) => a.id === agId);
-        if (ag) {
-          map.set(p.cargoId, `${ag.apellidos}, ${ag.nombres}`);
+        const names = [...p.agentesAsignados]
+          .sort((a, b) => a.orden - b.orden)
+          .map((asig) => {
+            const ag = agentes.find((a) => a.id === asig.agenteId);
+            return ag ? `${ag.apellidos}, ${ag.nombres}` : null;
+          })
+          .filter((n): n is string => Boolean(n));
+        if (names.length > 0) {
+          map.set(p.cargoId, names.join(' / '));
         }
       }
     }
     return map;
   }, [puestos, agentes]);
 
-  // Clasificar cada cargo en su área curricular
+  // Clasificar cada cargo usando primero su área asignada en BD y fallback por palabras clave
   const cargosConArea = useMemo(() => {
     return cargos.map((c) => {
       const descLower = c.descripcion.toLowerCase();
-      let matchedArea = AREAS_CURRICULARES.find((area) =>
-        area.materiasBase.some((m) => descLower.includes(m.toLowerCase()))
-      );
+      let matchedArea: AreaCurricular | undefined;
+
+      if (c.area_id !== undefined && c.area_id !== null) {
+        matchedArea = displayAreas.find((a) => a.area_id === c.area_id);
+      }
+      if (!matchedArea && c.area && c.area !== 'General') {
+        matchedArea = displayAreas.find(
+          (a) => a.nombre.toLowerCase() === c.area.toLowerCase()
+        );
+      }
+      if (!matchedArea) {
+        matchedArea = displayAreas.find((area) =>
+          area.materiasBase.some((m) => descLower.includes(m.toLowerCase()))
+        );
+      }
 
       if (!matchedArea) {
         matchedArea = {
@@ -138,7 +190,7 @@ export const ArticulacionesModule: React.FC = () => {
         docenteAsignado: puestosMap.get(c.id) || 'Vacante',
       };
     });
-  }, [cargos, puestosMap]);
+  }, [cargos, puestosMap, displayAreas]);
 
   // Filtrado
   const filteredCargos = useMemo(() => {
@@ -152,23 +204,13 @@ export const ArticulacionesModule: React.FC = () => {
         const matchSec = c.secuencia.toLowerCase().includes(q);
         const matchDoc = c.docenteAsignado.toLowerCase().includes(q);
         const matchArea = c.areaCurricular.nombre.toLowerCase().includes(q);
-        return matchDesc || matchSec || matchDoc || matchArea;
+        const matchSigla = (c.areaCurricular.siglas || c.areaSigla || '').toLowerCase().includes(q);
+        return matchDesc || matchSec || matchDoc || matchArea || matchSigla;
       }
 
       return true;
     });
   }, [cargosConArea, selectedCurso, selectedAreaId, searchQuery]);
-
-  // Agrupamiento por Curso y Área
-  const groupedByAreaAndCurso = useMemo(() => {
-    const groups: Record<string, typeof filteredCargos> = {};
-    for (const c of filteredCargos) {
-      const key = `${c.curso}_${c.areaCurricular.id}`;
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(c);
-    }
-    return groups;
-  }, [filteredCargos]);
 
   return (
     <div className="space-y-6">
@@ -263,7 +305,7 @@ export const ArticulacionesModule: React.FC = () => {
           >
             Todas las áreas
           </button>
-          {AREAS_CURRICULARES.map((area) => (
+          {displayAreas.map((area) => (
             <button
               key={area.id}
               onClick={() => setSelectedAreaId(area.id)}
@@ -273,7 +315,7 @@ export const ArticulacionesModule: React.FC = () => {
                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              {area.nombre}
+              {area.siglas ? `${area.siglas} · ` : ''}{area.nombre}
             </button>
           ))}
         </div>
@@ -281,7 +323,7 @@ export const ArticulacionesModule: React.FC = () => {
 
       {/* Grid of Areas per Course */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {AREAS_CURRICULARES.filter((a) => selectedAreaId === 'TODOS' || a.id === selectedAreaId).map((area) => {
+        {displayAreas.filter((a) => selectedAreaId === 'TODOS' || a.id === selectedAreaId).map((area) => {
           // Cargos de esta área que cumplen el filtro
           const areaCargos = filteredCargos.filter((c) => c.areaCurricular.id === area.id);
 
@@ -292,11 +334,11 @@ export const ArticulacionesModule: React.FC = () => {
             >
               {/* Area Card Header */}
               <div className={`p-4 border-b border-slate-100 ${area.bgLight}`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className={`text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/80 border ${area.color}`}>
-                    Área Curricular
+                    {area.siglas ? `Área · ${area.siglas}` : 'Área Curricular'}
                   </span>
-                  <span className="text-xs font-bold text-slate-600">
+                  <span className="text-xs font-bold text-slate-600 tabular-nums">
                     {areaCargos.length} espacios
                   </span>
                 </div>

@@ -27,6 +27,7 @@ import {
 import { LicenseRequest, LicenseStatus, LicenseType } from '../../types';
 import { dataService, calculateDaysBetween, formatDMY, formatDateTimeDMY } from '../../services/dataService';
 import { authService } from '../../services/authService';
+import { getDriveDownloadUrl } from '../../services/googleDriveService';
 
 interface SolicitudesAdminModuleProps {
   initialSelectedRequest?: LicenseRequest | null;
@@ -620,12 +621,12 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
 
                       {/* Adjunto */}
                       <td className="py-2 px-2 text-center">
-                        {req.justificationName ? (
+                        {req.justificationName || req.justificationDriveUrl || req.justificationDataUrl ? (
                           <button
                             type="button"
                             onClick={() => setViewingRequest(req)}
                             className="inline-flex items-center gap-0.5 text-[11px] text-emerald-700 hover:text-emerald-900 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200"
-                            title={req.justificationName}
+                            title={req.justificationName || 'Comprobante adjunto'}
                           >
                             <Paperclip className="w-3 h-3" />
                             <span>Ver</span>
@@ -925,17 +926,17 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
             )}
 
             {/* Attached file (Section 10: JPG, JPEG, PDF con vista previa o descarga) */}
-            {viewingRequest.justificationName && (
+            {(viewingRequest.justificationName || viewingRequest.justificationDriveUrl || viewingRequest.justificationDataUrl) && (
               <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl space-y-2">
                 <span className="font-bold text-emerald-950 text-xs flex items-center gap-1.5">
                   <Paperclip className="w-4 h-4 text-emerald-600" />
                   Documentación Adjunta
                 </span>
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="font-semibold text-emerald-900 truncate max-w-sm">
-                    {viewingRequest.justificationName}
+                    {viewingRequest.justificationName || 'Comprobante adjunto'}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     {viewingRequest.justificationDriveUrl && (
                       <a
                         href={viewingRequest.justificationDriveUrl}
@@ -948,8 +949,14 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
                       </a>
                     )}
                     <a
-                      href={viewingRequest.justificationDataUrl || '#'}
-                      download={viewingRequest.justificationName}
+                      href={
+                        viewingRequest.justificationDataUrl && !viewingRequest.justificationDataUrl.includes('drive.google.com')
+                          ? viewingRequest.justificationDataUrl
+                          : viewingRequest.justificationDriveFileId
+                          ? getDriveDownloadUrl(viewingRequest.justificationDriveFileId)
+                          : viewingRequest.justificationDriveUrl || viewingRequest.justificationDataUrl || '#'
+                      }
+                      download={viewingRequest.justificationName || 'comprobante'}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 px-3 py-1 bg-white hover:bg-emerald-100 text-emerald-800 font-semibold rounded-lg border border-emerald-300 transition-colors shadow-xs"

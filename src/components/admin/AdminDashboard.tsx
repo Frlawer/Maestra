@@ -14,7 +14,7 @@ import {
   Calendar,
   FolderArchive
 } from 'lucide-react';
-import { dataService, formatDMY } from '../../services/dataService';
+import { dataService, formatDMY, formatDateTimeDMY } from '../../services/dataService';
 import { authService } from '../../services/authService';
 import { LicenseRequest, LicenseStatus } from '../../types';
 
@@ -119,7 +119,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono">{metrics.activeAgents}</span>
+            <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tabular-nums">{metrics.activeAgents}</span>
             <span className="text-xs text-slate-400 font-medium">personal registrado</span>
           </div>
           <div className="mt-2 text-xs text-blue-600 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
@@ -140,7 +140,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono">{metrics.activeCargos}</span>
+            <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tabular-nums">{metrics.activeCargos}</span>
             <span className="text-xs text-slate-400 font-medium">cargos activos</span>
           </div>
           <div className="mt-2 text-xs text-indigo-600 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
@@ -157,13 +157,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Pendientes Revisión</span>
             <div className={`w-9 h-9 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform ${
-              metrics.pendingRequests > 0 ? 'bg-amber-100 text-amber-700 animate-pulse' : 'bg-slate-100 text-slate-500'
+              metrics.pendingRequests > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'
             }`}>
               <Clock className="w-5 h-5" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black text-amber-600 font-mono">{metrics.pendingRequests}</span>
+            <span className="text-2xl sm:text-3xl font-black text-amber-600 font-mono tabular-nums">{metrics.pendingRequests}</span>
             <span className="text-xs text-slate-400 font-medium">solicitudes</span>
           </div>
           <div className="mt-2 text-xs text-amber-600 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
@@ -184,7 +184,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-black text-emerald-600 font-mono">{metrics.activeLicensesToday}</span>
+            <span className="text-2xl sm:text-3xl font-black text-emerald-600 font-mono tabular-nums">{metrics.activeLicensesToday}</span>
             <span className="text-xs text-slate-400 font-medium">agentes ausentes</span>
           </div>
           <div className="mt-2 text-xs text-emerald-600 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
@@ -271,11 +271,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 text-xs space-y-1">
               <div className="flex justify-between">
                 <span className="text-slate-500">Total registros SISO:</span>
-                <span className="font-mono font-bold text-slate-800">{metrics.totalSisoLicenses}</span>
+                <span className="font-mono font-bold text-slate-800 tabular-nums">{metrics.totalSisoLicenses}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Última importación:</span>
-                <span className="font-semibold text-slate-700">02/10/2026</span>
+                <span className="font-semibold text-slate-700 font-mono tabular-nums">
+                  {metrics.lastSisoImportDate ? formatDateTimeDMY(metrics.lastSisoImportDate) : 'Sin registros'}
+                </span>
               </div>
             </div>
             <button

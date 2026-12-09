@@ -43,6 +43,7 @@ import {
   CargoDaySlot,
   MODULOS_MANANA,
   MODULOS_TARDE,
+  MODULOS_VESPERTINO,
   formatAgentNameTitleCase,
   getCargoSlotsForDay,
   getDiaSemanaFromYMD,
@@ -186,6 +187,27 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
     return () => unsub();
   }, []);
 
+  // Revalidate cached sessionStorage PreceptoriaSession once padrón/cargos load
+  useEffect(() => {
+    if (!isLoaded || !session || agents.length === 0) return;
+    let cancelled = false;
+    dataService.verifyPreceptoriaAccess(session.dni, session.legajo).then((res) => {
+      if (cancelled) return;
+      if (!res.success) {
+        setSession(null);
+        setLoginError(res.error || 'Su sesión de Preceptoría ya no está vigente.');
+        try {
+          window.sessionStorage.removeItem(PRECEPTORIA_SESSION_KEY);
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, session?.dni, session?.legajo, agents.length, puestos.length]);
+
   useEffect(() => {
     if (!toastMsg) return;
     const t = setTimeout(() => setToastMsg(null), 5000);
@@ -256,6 +278,22 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
     () => ausenciasAll.filter((a) => a.fecha === fecha && a.estado === 'activa'),
     [ausenciasAll, fecha]
   );
+
+  const respaldoByAusenciaId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof dataService.checkRespaldoAusencia>>();
+    for (const aus of ausenciasDelDia) {
+      map.set(
+        aus.id,
+        dataService.checkRespaldoAusencia({
+          fecha: aus.fecha,
+          cargoId: aus.cargoId,
+          agenteAusenteId: aus.agenteAusenteId,
+          agenteAusenteLegajo: aus.agenteAusenteLegajo,
+        })
+      );
+    }
+    return map;
+  }, [ausenciasDelDia]);
 
   const getAssignedAgentsForCargo = (cargoId: string) => {
     const p = puestoByCargoId.get(cargoId);
@@ -373,7 +411,9 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
     const sampleCargo = courseDaySlots[0]?.cargo;
     const effectiveTurno =
       turnoFilter !== 'TODOS' ? turnoFilter : sampleCargo?.turno || 'Mañana';
-    return effectiveTurno === 'Tarde' ? MODULOS_TARDE : MODULOS_MANANA;
+    if (effectiveTurno === 'Tarde') return MODULOS_TARDE;
+    if (effectiveTurno === 'Vespertino') return MODULOS_VESPERTINO;
+    return MODULOS_MANANA;
   }, [courseDaySlots, turnoFilter]);
 
   const courseSlotsByModule = useMemo(() => {
@@ -1715,12 +1755,14 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                 <tbody className="divide-y divide-slate-200 text-xs">
                   {ausenciasDelDia.map((aus) => {
                     const cargo = cargoMap.get(aus.cargoId);
-                    const respaldo = dataService.checkRespaldoAusencia({
-                      fecha: aus.fecha,
-                      cargoId: aus.cargoId,
-                      agenteAusenteId: aus.agenteAusenteId,
-                      agenteAusenteLegajo: aus.agenteAusenteLegajo,
-                    });
+                    const respaldo =
+                      respaldoByAusenciaId.get(aus.id) ||
+                      dataService.checkRespaldoAusencia({
+                        fecha: aus.fecha,
+                        cargoId: aus.cargoId,
+                        agenteAusenteId: aus.agenteAusenteId,
+                        agenteAusenteLegajo: aus.agenteAusenteLegajo,
+                      });
                     const isAnulada = aus.estado === 'anulada';
                     const cursoDiv = cargo
                       ? [cargo.curso, cargo.seccion].filter(Boolean).join(' ')

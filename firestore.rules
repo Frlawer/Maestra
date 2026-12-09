@@ -2,81 +2,83 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function isValidSettingId(id) {
+      return id is string
+        && id.size() <= 128
+        && id.matches('^(areas_siglas_v1|ausmod_[a-zA-Z0-9_]+)$');
     }
 
-    // Default deny
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAreasSiglas(data) {
+      return data.keys().hasAll(['map', 'updatedAt'])
+        && data.keys().hasOnly(['map', 'updatedAt'])
+        && data.map is map
+        && data.map.size() <= 200
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAusenciaModulo(data) {
+      return data.keys().hasAll([
+          'id', 'fecha', 'diaSemana', 'cargoId', 'horaIngreso', 'horaSalida',
+          'moduloLabel', 'tipoSlot', 'turno', 'agenteAusenteId',
+          'registradoPorLegajo', 'estado', 'historialEdiciones', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ausencia_id', 'fecha', 'diaSemana', 'cargoId', 'cargo_id',
+          'horarioId', 'horario_id', 'horaIngreso', 'horaSalida', 'moduloLabel',
+          'tipoSlot', 'turno', 'agenteAusenteId', 'agente_ausente_id',
+          'agenteAusenteLegajo', 'agenteAusenteNombre', 'observacion', 'estado',
+          'registradoPorAgenteId', 'registrado_por_agente_id', 'registradoPorLegajo',
+          'registradoPorNombre', 'registradoPorCargo', 'actualizadoPorLegajo',
+          'actualizadoPorNombre', 'historialEdiciones', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.fecha is string && data.fecha.size() == 10
+        && data.diaSemana is string && data.diaSemana.size() <= 20
+        && data.cargoId is string && data.cargoId.size() <= 64
+        && data.horaIngreso is string && data.horaIngreso.size() <= 10
+        && data.horaSalida is string && data.horaSalida.size() <= 10
+        && data.moduloLabel is string && data.moduloLabel.size() <= 120
+        && data.tipoSlot is string && data.tipoSlot.size() <= 40
+        && data.turno is string && data.turno.size() <= 40
+        && data.agenteAusenteId is string && data.agenteAusenteId.size() <= 64
+        && data.registradoPorLegajo is string && data.registradoPorLegajo.size() >= 1 && data.registradoPorLegajo.size() <= 50
+        && data.estado in ['activa', 'anulada']
+        && data.historialEdiciones is list && data.historialEdiciones.size() <= 100
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSystemSetting(settingId, data) {
+      return (settingId == 'areas_siglas_v1' && isValidAreasSiglas(data))
+        || (settingId.matches('^ausmod_[a-zA-Z0-9_]+$') && isValidAusenciaModulo(data));
+    }
+
+    // Default deny across all legacy / unused collections
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Users collection
-    match /users/{userId} {
-      allow read, write: if true;
-    }
-
-    // Agents directory
-    match /agents/{agentId} {
-      allow read, write: if true;
-    }
-
-    // Cargos
-    match /cargos/{cargoId} {
-      allow read, write: if true;
-    }
-
-    // Puestos and assignments
-    match /puestos/{puestoId} {
-      allow read, write: if true;
-    }
-
-    // License types
-    match /license_types/{typeId} {
-      allow read, write: if true;
-    }
-
-    // License requests
-    match /license_requests/{requestId} {
-      allow read, write: if true;
-    }
-
-    // SISO licenses & imports
-    match /siso_licenses/{licenseId} {
-      allow read, write: if true;
-    }
-    match /siso_imports/{importId} {
-      allow read, write: if true;
-    }
-
-    // Audit logs
-    match /audit_logs/{logId} {
-      allow read, write: if true;
-    }
-
-    // New relational collections
-    match /solicitud_licencias/{id} {
-      allow read, write: if true;
-    }
-    match /solicitud_historiales/{id} {
-      allow read, write: if true;
-    }
-    match /tipos_licencias/{id} {
-      allow read, write: if true;
-    }
-    match /areas/{id} {
-      allow read, write: if true;
-    }
-    match /horarios_cargos/{id} {
-      allow read, write: if true;
-    }
-    match /puestos_cargos/{id} {
-      allow read, write: if true;
-    }
-
-    // System settings (e.g. shared drive integration)
+    // Shared auxiliary settings used by fallback modes (no deletes permitted)
     match /system_settings/{settingId} {
-      allow read, write: if true;
+      allow get: if isValidSettingId(settingId);
+      allow list: if resource.data.estado in ['activa', 'anulada'];
+      allow create: if isValidSettingId(settingId) && isValidSystemSetting(settingId, incoming());
+      allow update: if isValidSettingId(settingId)
+        && isValidSystemSetting(settingId, incoming())
+        && (
+          settingId == 'areas_siglas_v1'
+          || (incoming().id == existing().id && incoming().createdAt == existing().createdAt)
+        );
+      allow delete: if false;
     }
   }
 }

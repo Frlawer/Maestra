@@ -34,6 +34,8 @@ export const ConfiguracionModule: React.FC = () => {
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [csvInput, setCsvInput] = useState('');
   const [csvMsg, setCsvMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Form state
   const [formData, setFormData] = useState<{
@@ -86,6 +88,7 @@ export const ConfiguracionModule: React.FC = () => {
 
   const handleOpenCreate = () => {
     setEditingType(null);
+    setModalError(null);
     setFormData({
       code: 'LIC-' + (types.length + 1),
       name: '',
@@ -96,7 +99,7 @@ export const ConfiguracionModule: React.FC = () => {
       tipoDias: 'habiles',
       maxDaysPerYear: 10,
       maxConsecutiveDays: 2,
-      maxUsagePerYear: 5,
+      maxUsagePerYear: 0,
       relacionadoConObligaciones: false,
       requiresJustification: true,
       justificationHelpText: '',
@@ -109,17 +112,18 @@ export const ConfiguracionModule: React.FC = () => {
 
   const handleOpenEdit = (t: LicenseType) => {
     setEditingType(t);
+    setModalError(null);
     setFormData({
       code: t.code,
       name: t.name,
       category: t.category,
       sinLimite: t.sinLimite || false,
-      diasTotales: t.diasTotales || t.maxDaysPerYear || 1,
-      diasMensuales: t.diasMensuales || t.maxConsecutiveDays || 1,
+      diasTotales: t.diasTotales ?? t.maxDaysPerYear ?? 1,
+      diasMensuales: t.diasMensuales ?? t.maxConsecutiveDays ?? 1,
       tipoDias: t.tipoDias || 'habiles',
-      maxDaysPerYear: t.diasTotales || t.maxDaysPerYear || 1,
-      maxConsecutiveDays: t.diasMensuales || t.maxConsecutiveDays || 1,
-      maxUsagePerYear: t.maxUsagePerYear || 5,
+      maxDaysPerYear: t.maxDaysPerYear ?? t.diasTotales ?? 1,
+      maxConsecutiveDays: t.maxConsecutiveDays ?? t.diasMensuales ?? 1,
+      maxUsagePerYear: t.maxUsagePerYear ?? 0,
       relacionadoConObligaciones: t.relacionadoConObligaciones || false,
       requiresJustification: t.requiresJustification,
       justificationHelpText: t.justificationHelpText || '',
@@ -132,18 +136,24 @@ export const ConfiguracionModule: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
     if (!formData.code.trim() || !formData.name.trim()) {
-      alert('El código y nombre del tipo de licencia son requeridos.');
+      setModalError('El código y nombre del tipo de licencia son requeridos.');
       return;
     }
 
     const payload = {
       ...formData,
-      maxDaysPerYear: formData.diasTotales,
-      maxConsecutiveDays: formData.diasMensuales,
+      maxDaysPerYear: formData.sinLimite ? null : formData.diasTotales,
+      diasTotales: formData.sinLimite ? null : formData.diasTotales,
+      diasMensuales: formData.sinLimite ? null : formData.diasMensuales,
+      maxConsecutiveDays: formData.sinLimite ? null : formData.maxConsecutiveDays,
+      maxUsagePerYear: !formData.sinLimite && formData.maxUsagePerYear > 0 ? formData.maxUsagePerYear : null,
       description:
         formData.description.trim() ||
-        `Régimen: ${formData.diasTotales} días ${formData.tipoDias} anuales (máx. ${formData.diasMensuales} días por mes).`,
+        (formData.sinLimite
+          ? `Régimen especial sin tope fijo (${formData.tipoDias}).`
+          : `Régimen: ${formData.diasTotales} días ${formData.tipoDias} anuales (máx. ${formData.diasMensuales} días/mes, ${formData.maxConsecutiveDays} seguidos).`),
     };
 
     try {
@@ -155,16 +165,17 @@ export const ConfiguracionModule: React.FC = () => {
       setShowModal(false);
       refreshTypes();
     } catch (err: any) {
-      alert(err.message || 'Error al guardar tipo de licencia en Supabase.');
+      setModalError(err?.message || 'Error al guardar tipo de licencia en Supabase.');
     }
   };
 
   const handleToggleActive = async (t: LicenseType) => {
+    setActionError(null);
     try {
       await dataService.updateLicenseType(t.id, { active: !t.active });
       refreshTypes();
     } catch (err: any) {
-      alert(err.message || 'Error al actualizar estado en Supabase.');
+      setActionError(err?.message || 'Error al actualizar estado en Supabase.');
     }
   };
 
@@ -285,6 +296,18 @@ export const ConfiguracionModule: React.FC = () => {
           ✓ {types.filter((t) => t.active).length} Activas para Solicitud
         </span>
       </div>
+
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between gap-2 text-xs text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+            <span>{actionError}</span>
+          </div>
+          <button type="button" onClick={() => setActionError(null)} className="text-red-500 hover:text-red-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Search and Filters Bar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-xs space-y-3">
@@ -509,46 +532,84 @@ export const ConfiguracionModule: React.FC = () => {
                 />
               </div>
 
-              {/* CSV Parameters: Días Totales, Días Mensuales, Tipo de días */}
+              {/* CSV Parameters: Días Totales, Días Mensuales, Máx. Seguidos, Usos/Año, Tipo de días */}
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                <span className="font-bold text-slate-800 block text-xs">Parámetros del Régimen Estatutario:</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 block text-xs">Parámetros del Régimen Estatutario:</span>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.sinLimite}
+                      onChange={(e) => setFormData({ ...formData, sinLimite: e.target.checked })}
+                      className="rounded text-blue-600 cursor-pointer"
+                    />
+                    <span>Sin tope fijo</span>
+                  </label>
+                </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Días Totales</label>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Tope Anual (días)</label>
                     <input
                       type="number"
-                      required
+                      required={!formData.sinLimite}
+                      disabled={formData.sinLimite}
                       min={1}
                       value={formData.diasTotales}
-                      onChange={(e) => setFormData({ ...formData, diasTotales: parseInt(e.target.value) || 1 })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-bold"
+                      onChange={(e) => setFormData({ ...formData, diasTotales: parseInt(e.target.value, 10) || 1 })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Días Mensuales</label>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Tope Mensual</label>
                     <input
                       type="number"
-                      required
+                      required={!formData.sinLimite}
+                      disabled={formData.sinLimite}
                       min={1}
                       value={formData.diasMensuales}
-                      onChange={(e) => setFormData({ ...formData, diasMensuales: parseInt(e.target.value) || 1 })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-bold"
+                      onChange={(e) => setFormData({ ...formData, diasMensuales: parseInt(e.target.value, 10) || 1 })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Tipo de Días</label>
-                    <select
-                      value={formData.tipoDias}
-                      onChange={(e) => setFormData({ ...formData, tipoDias: e.target.value as any })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-bold"
-                    >
-                      <option value="habiles">Hábiles</option>
-                      <option value="continuos">Continuos</option>
-                    </select>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Máx. Seguidos</label>
+                    <input
+                      type="number"
+                      required={!formData.sinLimite}
+                      disabled={formData.sinLimite}
+                      min={1}
+                      value={formData.maxConsecutiveDays}
+                      onChange={(e) => setFormData({ ...formData, maxConsecutiveDays: parseInt(e.target.value, 10) || 1 })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
+                    />
                   </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Usos/Año (0=∞)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={formData.sinLimite}
+                      value={formData.maxUsagePerYear}
+                      onChange={(e) => setFormData({ ...formData, maxUsagePerYear: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-bold disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Tipo de Días</label>
+                  <select
+                    value={formData.tipoDias}
+                    onChange={(e) => setFormData({ ...formData, tipoDias: e.target.value as any })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-bold"
+                  >
+                    <option value="habiles">Hábiles</option>
+                    <option value="continuos">Continuos</option>
+                  </select>
                 </div>
 
                 <div className="flex items-center gap-2 pt-2 border-t border-slate-200/60">
@@ -588,6 +649,13 @@ export const ConfiguracionModule: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
+
+              {modalError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-red-700">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-600 mt-0.5" />
+                  <span>{modalError}</span>
+                </div>
+              )}
 
               <div className="flex gap-3 pt-2">
                 <button

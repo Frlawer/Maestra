@@ -1,3 +1,5 @@
+import { authService } from './authService';
+
 export const FOLDER_FIRMAS_ID = '1fK_xLbkgN2fcANBmabajgZhA7Hhry1wY';
 export const FOLDER_CONSTANCIAS_ID = '1WXKwjHBvDPosGtX9XLohkEq_tOk224Kv';
 export const GOOGLE_DRIVE_ACCOUNT_EMAIL = 'cpem25oficial@gmail.com';
@@ -152,15 +154,18 @@ function parseDataUrl(dataUrl: string): { mimeType: string; base64Data: string }
 }
 
 async function invokeDriveEndpoint(payload: Record<string, unknown>): Promise<any> {
+  const accessToken = await authService.getAccessToken();
+
   // 1. Prioridad: Google Apps Script Web App institucional (cpem25oficial@gmail.com)
   if (APPS_SCRIPT_URL) {
+    const bodyPayload = accessToken ? { ...payload, authToken: accessToken } : payload;
     const res = await fetch(APPS_SCRIPT_URL, {
       method: 'POST',
       headers: {
         // text/plain evita CORS preflight OPTIONS con Google Apps Script
         'Content-Type': 'text/plain;charset=utf-8',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(bodyPayload),
     });
 
     const text = await res.text();
@@ -179,11 +184,16 @@ async function invokeDriveEndpoint(payload: Record<string, unknown>): Promise<an
   }
 
   // 2. Endpoint Serverless en Netlify (/.netlify/functions/drive-upload)
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
   const res = await fetch(NETLIFY_DRIVE_FUNCTION_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 
