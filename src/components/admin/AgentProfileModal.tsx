@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Agent, Cargo, DiaSemana, Horario, Puesto } from '../../types';
 import { dataService, formatDMY } from '../../services/dataService';
+import { formatCargoCompactCode, getTurnoShortCode } from '../../utils/horariosUtils';
 
 const DIAS_CRONOGRAMA: DiaSemana[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -140,7 +141,7 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
             overlapCount++;
             overlapDays.add(dia);
             conflictSummaries.push(
-              `${dia}: ${a.cargo.descripcion} (${[a.cargo.curso, a.cargo.seccion].filter(Boolean).join(' ')}, ${a.horario.horaIngreso}-${a.horario.horaSalida}) y ${b.cargo.descripcion} (${[b.cargo.curso, b.cargo.seccion].filter(Boolean).join(' ')}, ${b.horario.horaIngreso}-${b.horario.horaSalida})`
+              `${dia}: ${a.cargo.descripcion} (${formatCargoCompactCode(a.cargo)}, ${a.horario.horaIngreso}-${a.horario.horaSalida}) y ${b.cargo.descripcion} (${formatCargoCompactCode(b.cargo)}, ${b.horario.horaIngreso}-${b.horario.horaSalida})`
             );
           }
         }
@@ -179,7 +180,7 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
         return {
           id: p.id,
           cargo: c?.descripcion || 'Cargo',
-          curso: `${c?.curso || ''} ${c?.seccion || ''} (${c?.turno || ''})`.trim(),
+          curso: formatCargoCompactCode(c) || c?.turno || '',
           situacionRevista: asig?.situacionRevista || 'Titular',
         };
       });
@@ -401,9 +402,7 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
                               ) : (
                                 <div className="space-y-1.5">
                                   {entries.map((entry) => {
-                                    const cursoSeccion = [entry.cargo.curso, entry.cargo.seccion]
-                                      .filter(Boolean)
-                                      .join(' ');
+                                    const cursoSeccion = formatCargoCompactCode(entry.cargo);
                                     return (
                                       <div
                                         key={entry.key}
@@ -451,7 +450,7 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
                                           }`}
                                         >
                                           <span className="truncate">
-                                            {cursoSeccion || entry.cargo.turno}
+                                            {cursoSeccion || getTurnoShortCode(entry.cargo.turno, entry.cargo.turno_codigo)}
                                           </span>
                                           {entry.cargo.secuencia && (
                                             <span className="font-mono text-[9px] opacity-75 shrink-0">
@@ -495,7 +494,7 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
                   >
                     <div>
                       <span className="font-bold text-slate-900 block">{p.cargo}</span>
-                      <span className="text-slate-500 text-xs">Curso: {p.curso}</span>
+                      <span className="text-slate-500 text-xs">{p.curso}</span>
                     </div>
                     <span className="px-2.5 py-0.5 bg-blue-100 text-blue-800 font-semibold text-xs rounded-md shrink-0">
                       {p.situacionRevista}

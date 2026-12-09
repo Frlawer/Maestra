@@ -40,7 +40,13 @@ import {
   formatYMD,
 } from '../../services/dataService';
 import { authService } from '../../services/authService';
-import { formatAgentNameTitleCase } from '../../utils/horariosUtils';
+import {
+  cleanCursoCode,
+  cleanSeccionCode,
+  formatAgentNameTitleCase,
+  formatCargoCompactCode,
+  getTurnoShortCode,
+} from '../../utils/horariosUtils';
 import { AgentProfileModal } from './AgentProfileModal';
 
 type DateFilterMode = 'dia' | 'rango';
@@ -272,6 +278,7 @@ export const AusenciasDiariasModule: React.FC = () => {
         (cargo?.secuencia || '').toLowerCase().includes(q) ||
         (cargo?.curso || '').toLowerCase().includes(q) ||
         (cargo?.seccion || '').toLowerCase().includes(q) ||
+        formatCargoCompactCode(cargo).toLowerCase().includes(q) ||
         aus.registradoPorLegajo.toLowerCase().includes(q) ||
         aus.registradoPorNombre.toLowerCase().includes(q)
       );
@@ -407,11 +414,11 @@ export const AusenciasDiariasModule: React.FC = () => {
           aus.horaSalida,
           aus.moduloLabel,
           formatSlotTypeLabel(aus.tipoSlot),
-          aus.turno,
+          getTurnoShortCode(aus.turno, cargo?.turno_codigo),
           cargo?.secuencia || '',
           cargo?.descripcion || aus.cargoId,
-          cargo?.curso || '',
-          cargo?.seccion || '',
+          cleanCursoCode(cargo?.curso_raw || cargo?.curso),
+          cleanSeccionCode(cargo?.seccion_raw || cargo?.seccion),
           formatAgentNameTitleCase(aus.agenteAusenteNombre),
           aus.agenteAusenteLegajo,
           aus.estado,
@@ -456,7 +463,7 @@ export const AusenciasDiariasModule: React.FC = () => {
     groupedByTeacher.forEach((group, idx) => {
       const slotsText = group.items
         .map(({ aus, cargo }) => {
-          const curDiv = [cargo?.curso, cargo?.seccion].filter(Boolean).join(' ');
+          const curDiv = cargo ? formatCargoCompactCode(cargo) : getTurnoShortCode(aus.turno);
           return `${aus.horaIngreso}-${aus.horaSalida} (${cargo?.descripcion || aus.cargoId}${curDiv ? ` - ${curDiv}` : ''})`;
         })
         .join('; ');
@@ -842,9 +849,7 @@ export const AusenciasDiariasModule: React.FC = () => {
                 <tbody className="divide-y divide-slate-200 text-xs">
                   {filteredRows.map(({ aus, cargo, agent, respaldo }) => {
                     const isAnulada = aus.estado === 'anulada';
-                    const cursoDiv = cargo
-                      ? [cargo.curso, cargo.seccion].filter(Boolean).join(' ')
-                      : '';
+                    const cursoDiv = cargo ? formatCargoCompactCode(cargo) : '';
                     const editsCount = Math.max(0, (aus.historialEdiciones?.length || 1) - 1);
 
                     return (
@@ -874,7 +879,7 @@ export const AusenciasDiariasModule: React.FC = () => {
                             {cargo?.descripcion || `Cargo ${aus.cargoId}`}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {cursoDiv || 'Institucional'} • Turno {aus.turno}
+                            {cursoDiv || `Institucional • ${getTurnoShortCode(aus.turno)}`}
                             {cargo?.secuencia ? ` • Sec. ${cargo.secuencia}` : ''}
                           </div>
                         </td>
@@ -1031,9 +1036,7 @@ export const AusenciasDiariasModule: React.FC = () => {
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
                       {group.items.map(({ aus, cargo, respaldo }) => {
-                        const curDiv = cargo
-                          ? [cargo.curso, cargo.seccion].filter(Boolean).join(' ')
-                          : '';
+                        const curDiv = cargo ? formatCargoCompactCode(cargo) : '';
                         return (
                           <div
                             key={aus.id}
@@ -1047,7 +1050,7 @@ export const AusenciasDiariasModule: React.FC = () => {
                                 {cargo?.descripcion || aus.cargoId}
                               </div>
                               <div className="text-[11px] text-slate-500">
-                                {curDiv || 'Institucional'} • Turno {aus.turno}
+                                {curDiv || `Institucional • ${getTurnoShortCode(aus.turno)}`}
                                 {cargo?.secuencia ? ` • Sec. ${cargo.secuencia}` : ''}
                               </div>
                               <div className="text-[11px] text-slate-600">{respaldo.titulo}</div>

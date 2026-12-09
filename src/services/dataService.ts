@@ -25,7 +25,11 @@ import {
   PreceptoriaSession,
   RespaldoAusencia,
 } from '../types';
-import { getDiaSemanaFromYMD } from '../utils/horariosUtils';
+import {
+  formatCargoCompactCode,
+  getDiaSemanaFromYMD,
+  normalizeLegacyCargoText,
+} from '../utils/horariosUtils';
 
 const LEGACY_STORAGE_KEYS = [
   'cpem_agents_v7',
@@ -1100,7 +1104,9 @@ class DataService {
                   (pu) => pu.id === pid || String(pu.puesto_id) === String(pid)
                 );
                 const c = p ? this.cargos.find((cg) => cg.id === p.cargoId) : null;
-                return c ? `${c.descripcion} (${c.curso} ${c.seccion})`.trim() : null;
+                if (!c) return null;
+                const compact = formatCargoCompactCode(c);
+                return compact ? `${c.descripcion} (${compact})`.trim() : c.descripcion;
               })
               .filter(Boolean);
             if (descs.length > 0) {
@@ -1175,7 +1181,7 @@ class DataService {
           return {
             id: p.id,
             cargo: c?.descripcion || 'Cargo',
-            curso: `${c?.curso || ''} ${c?.seccion || ''} (${c?.turno || ''})`.trim(),
+            curso: formatCargoCompactCode(c) || c?.turno || '',
             situacionRevista:
               p.agentesAsignados.find(
                 (as) =>
@@ -2614,6 +2620,7 @@ class DataService {
     const codeId = data.id || generateLicenseRequestCode();
     const newReq: LicenseRequest = {
       ...data,
+      postDescription: normalizeLegacyCargoText(data.postDescription),
       id: codeId,
       status: 'Pendiente',
       createdAt: new Date().toISOString(),
@@ -4140,12 +4147,17 @@ class DataService {
       if (r.status === 'Eliminada' || r.status === 'Rechazada') continue;
       const totalDays = calculateDaysBetween(r.dateFrom, r.dateTo);
       if (totalDays > 15) {
-        let cargo = r.postDescription;
+        const cleanDesc = normalizeLegacyCargoText(r.postDescription);
+        let cargo = cleanDesc;
         let curso = 'Institucional';
-        if (r.postDescription.includes('-')) {
-          const parts = r.postDescription.split('-');
+        if (cleanDesc.includes(' - ')) {
+          const parts = cleanDesc.split(' - ');
           cargo = parts[0].trim();
-          curso = parts.slice(1).join('-').trim();
+          curso = parts.slice(1).join(' - ').trim();
+        } else if (cleanDesc.includes('(') && cleanDesc.endsWith(')')) {
+          const idx = cleanDesc.lastIndexOf('(');
+          cargo = cleanDesc.slice(0, idx).trim();
+          curso = cleanDesc.slice(idx + 1, -1).trim() || 'Institucional';
         }
 
         items.push({

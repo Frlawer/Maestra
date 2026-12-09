@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { dataService } from '../../services/dataService';
 import { Cargo, Agent, Puesto, AreaDisciplinar } from '../../types';
+import { formatCargoCompactCode } from '../../utils/horariosUtils';
 
 interface AreaCurricular {
   id: string;
@@ -205,7 +206,8 @@ export const ArticulacionesModule: React.FC = () => {
         const matchDoc = c.docenteAsignado.toLowerCase().includes(q);
         const matchArea = c.areaCurricular.nombre.toLowerCase().includes(q);
         const matchSigla = (c.areaCurricular.siglas || c.areaSigla || '').toLowerCase().includes(q);
-        return matchDesc || matchSec || matchDoc || matchArea || matchSigla;
+        const matchCompact = formatCargoCompactCode(c).toLowerCase().includes(q);
+        return matchDesc || matchSec || matchDoc || matchArea || matchSigla || matchCompact;
       }
 
       return true;
@@ -378,16 +380,14 @@ export const ArticulacionesModule: React.FC = () => {
                           <span className="font-bold text-slate-900 truncate">
                             {cargo.descripcion}
                           </span>
-                          <span className="text-[10px] font-semibold text-slate-500 shrink-0">
-                            ({cargo.curso} {cargo.seccion})
+                          <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded shrink-0">
+                            {formatCargoCompactCode(cargo)}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
                           <span className="font-semibold text-slate-700 truncate">
                             {cargo.docenteAsignado}
                           </span>
-                          <span>·</span>
-                          <span className="text-slate-400 shrink-0">{cargo.turno}</span>
                         </div>
                       </div>
 

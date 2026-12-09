@@ -28,6 +28,12 @@ import {
 } from 'lucide-react';
 import { AreaDisciplinar, Cargo, Puesto, Agent, Horario, DiaSemana, SituacionRevista } from '../../types';
 import { dataService, formatDMY } from '../../services/dataService';
+import {
+  cleanCursoCode,
+  cleanSeccionCode,
+  formatCargoCompactCode,
+  getTurnoShortCode,
+} from '../../utils/horariosUtils';
 import { AgentProfileModal } from './AgentProfileModal';
 
 const formatAgentName = (name?: string): string => {
@@ -217,8 +223,8 @@ export const CargosPuestosModule: React.FC = () => {
   }>({
     secuencia: '',
     turno: 'Mañana',
-    curso: '1°',
-    seccion: '1°',
+    curso: '1',
+    seccion: 'A',
     descripcion: '',
     obligaciones: '',
     area: '',
@@ -435,8 +441,8 @@ export const CargosPuestosModule: React.FC = () => {
     setCargoForm({
       secuencia: `${Math.floor(100 + Math.random() * 900)}`,
       turno: 'Mañana',
-      curso: '1°',
-      seccion: '1°',
+      curso: '1',
+      seccion: 'A',
       descripcion: '',
       obligaciones: '1',
       area: '',
@@ -457,8 +463,8 @@ export const CargosPuestosModule: React.FC = () => {
     setCargoForm({
       secuencia: cargo.secuencia,
       turno: cargo.turno,
-      curso: cargo.curso,
-      seccion: cargo.seccion,
+      curso: cleanCursoCode(cargo.curso_raw || cargo.curso),
+      seccion: cleanSeccionCode(cargo.seccion_raw || cargo.seccion),
       descripcion: cargo.descripcion,
       obligaciones: cargo.obligaciones || '',
       area: cargo.area || '',
@@ -665,6 +671,7 @@ export const CargosPuestosModule: React.FC = () => {
         c.secuencia.toLowerCase().includes(q) ||
         c.curso.toLowerCase().includes(q) ||
         c.seccion.toLowerCase().includes(q) ||
+        formatCargoCompactCode(c).toLowerCase().includes(q) ||
         (c.area || '').toLowerCase().includes(q) ||
         (c.areaSigla || '').toLowerCase().includes(q)
       );
@@ -678,16 +685,8 @@ export const CargosPuestosModule: React.FC = () => {
     return filteredCargos.slice(start, start + pageSize);
   }, [filteredCargos, currentPage, pageSize]);
 
-  const getTurnoShort = (turno: string): string => {
-    if (!turno) return '';
-    const t = turno.toLowerCase();
-    if (t.includes('mañ') || t === 'mañana') return 'TM';
-    if (t.includes('tard') || t === 'tarde') return 'TT';
-    if (t.includes('cent') || t === 'central') return 'TC';
-    if (t.includes('vesp') || t === 'vespertino') return 'TV';
-    if (t.includes('ext') || t === 'extendido') return 'TE';
-    if (t.includes('inter') || t === 'intermedio') return 'TI';
-    return turno.substring(0, 2).toUpperCase();
+  const getTurnoShort = (turno: string, turnoCodigo?: string): string => {
+    return getTurnoShortCode(turno, turnoCodigo);
   };
 
   const cargoCountByAreaId = useMemo(() => {
@@ -927,9 +926,7 @@ export const CargosPuestosModule: React.FC = () => {
                   const puesto = puestos.find((p) => p.cargoId === cargo.id);
                   const assignedList = puesto?.agentesAsignados || [];
 
-                  const cursoClean = cargo.curso ? cargo.curso.replace('° Año', '').replace('°', '').trim() : '';
-                  const seccionClean = cargo.seccion ? cargo.seccion.replace('Div.', '').trim() : '';
-                  const turnoShort = getTurnoShort(cargo.turno);
+                  const cargoCompact = formatCargoCompactCode(cargo);
                   const obligShort = cargo.obligaciones ? cargo.obligaciones.replace(/horas?|cátedras?/gi, '').trim() : '';
 
                   return (
@@ -962,7 +959,7 @@ export const CargosPuestosModule: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Column 2: Minimal Cargo Details e.g. Artes Visuales |1|A|TM|4|220| */}
+                      {/* Column 2: Minimal Cargo Details e.g. 220 Artes Visuales | 2A TM | 4 */}
                       <td className="py-2 px-3 align-middle whitespace-nowrap">
                         <div className="flex items-center gap-1.5 text-xs">
                           <span className="font-mono text-slate-600">{cargo.secuencia || '-'}</span>
@@ -970,11 +967,7 @@ export const CargosPuestosModule: React.FC = () => {
                             {cargo.descripcion}
                           </span>
                           <span className="text-slate-300 font-bold select-none">|</span>
-                          <span className="font-semibold text-slate-700">{cursoClean || '-'}</span>
-                          <span className="text-slate-300 font-bold select-none">|</span>
-                          <span className="font-semibold text-slate-700">{seccionClean || '-'}</span>
-                          <span className="text-slate-300 font-bold select-none">|</span>
-                          <span className="font-bold text-blue-700">{turnoShort}</span>
+                          <span className="font-bold text-blue-700">{cargoCompact || '-'}</span>
                           {obligShort && (
                             <>
                               <span className="text-slate-300 font-bold select-none">|</span>
@@ -1424,8 +1417,8 @@ export const CargosPuestosModule: React.FC = () => {
                     <span className="text-xs font-bold text-slate-700">
                       {assigningCargo.descripcion}
                     </span>
-                    <span className="text-[11px] text-slate-500">
-                      ({assigningCargo.curso} {assigningCargo.seccion} • Turno {assigningCargo.turno})
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      ({formatCargoCompactCode(assigningCargo)})
                     </span>
                   </div>
                 )}
@@ -1622,8 +1615,8 @@ export const CargosPuestosModule: React.FC = () => {
                   <span className="text-xs font-bold text-slate-700">
                     {editingAssignment.cargo.descripcion}
                   </span>
-                  <span className="text-[11px] text-slate-500">
-                    ({editingAssignment.cargo.curso} {editingAssignment.cargo.seccion} • Turno {editingAssignment.cargo.turno})
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    ({formatCargoCompactCode(editingAssignment.cargo)})
                   </span>
                 </div>
               </div>
@@ -1887,11 +1880,11 @@ export const CargosPuestosModule: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-100 text-xs">
               <div>
                 <span className="text-slate-400 block font-medium">Turno:</span>
-                <span className="font-semibold text-slate-800">{selectedCargoDetail.turno}</span>
+                <span className="font-semibold text-slate-800">{getTurnoShort(selectedCargoDetail.turno, selectedCargoDetail.turno_codigo)}</span>
               </div>
               <div>
                 <span className="text-slate-400 block font-medium">Curso / Sección:</span>
-                <span className="font-semibold text-slate-800">{selectedCargoDetail.curso} {selectedCargoDetail.seccion}</span>
+                <span className="font-semibold text-slate-800">{formatCargoCompactCode(selectedCargoDetail)}</span>
               </div>
               <div>
                 <span className="text-slate-400 block font-medium">Área Disciplinar:</span>
@@ -2092,14 +2085,14 @@ export const CargosPuestosModule: React.FC = () => {
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      placeholder="Curso (ej: 1°)"
+                      placeholder="Curso (ej: 2)"
                       value={cargoForm.curso}
                       onChange={(e) => setCargoForm({ ...cargoForm, curso: e.target.value })}
                       className="w-1/2 px-2.5 py-2.5 rounded-xl border border-slate-300"
                     />
                     <input
                       type="text"
-                      placeholder="Sec (1°)"
+                      placeholder="Div. (ej: A)"
                       value={cargoForm.seccion}
                       onChange={(e) => setCargoForm({ ...cargoForm, seccion: e.target.value })}
                       className="w-1/2 px-2.5 py-2.5 rounded-xl border border-slate-300"
@@ -2481,8 +2474,8 @@ export const CargosPuestosModule: React.FC = () => {
                           />
                           <span className="font-mono text-slate-500">Sec. {c.secuencia}</span>
                           <span className="font-bold text-slate-900 truncate">{c.descripcion}</span>
-                          <span className="text-slate-500">
-                            {c.curso} {c.seccion} • {getTurnoShort(c.turno)}
+                          <span className="text-slate-500 font-semibold">
+                            {formatCargoCompactCode(c)}
                           </span>
                         </div>
                         <span className="text-[11px] font-medium text-indigo-700 shrink-0">

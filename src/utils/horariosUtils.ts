@@ -67,6 +67,94 @@ export function formatAgentNameTitleCase(name?: string): string {
     .replace(/(^|[\s,.\-'])(\p{L})/gu, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
 }
 
+export function getTurnoShortCode(turno?: string | null, turnoCodigo?: string | null): string {
+  const code = (turnoCodigo || '').trim().toUpperCase();
+  if (code) {
+    if (code === 'M' || code === 'TM') return 'TM';
+    if (code === 'T' || code === 'TT') return 'TT';
+    if (code === 'V' || code === 'TV') return 'TV';
+    if (code === 'C' || code === 'TC') return 'TC';
+    if (code === 'E' || code === 'TE') return 'TE';
+    if (code === 'I' || code === 'TI') return 'TI';
+    if (code === 'N' || code === 'TN') return 'TN';
+    if (code === 'Z' || code === 'TZ') return 'TZ';
+    return code.length === 1 ? `T${code}` : code.slice(0, 2);
+  }
+
+  const t = (turno || '').trim().toLowerCase();
+  if (!t) return '';
+  if (t.includes('mañ') || t === 'm' || t === 'tm') return 'TM';
+  if (t.includes('tard') || t === 't' || t === 'tt') return 'TT';
+  if (t.includes('vesp') || t === 'v' || t === 'tv') return 'TV';
+  if (t.includes('cent') || t === 'c' || t === 'tc') return 'TC';
+  if (t.includes('ext') || t === 'e' || t === 'te') return 'TE';
+  if (t.includes('inter') || t === 'i' || t === 'ti') return 'TI';
+  if (t.includes('noch') || t === 'n' || t === 'tn') return 'TN';
+  if (t === 'z' || t === 'tz') return 'TZ';
+  return t.slice(0, 2).toUpperCase();
+}
+
+export function cleanCursoCode(raw?: string | null): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  return val
+    .replace(/°\s*año/gi, '')
+    .replace(/°/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function cleanSeccionCode(raw?: string | null): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  return val
+    .replace(/^div\.?\s*/i, '')
+    .replace(/°/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function formatCargoCursoDivision(
+  cargo?: {
+    curso?: string | null;
+    curso_raw?: string | null;
+    seccion?: string | null;
+    seccion_raw?: string | null;
+  } | null
+): string {
+  if (!cargo) return '';
+  const curso = cleanCursoCode(cargo.curso_raw || cargo.curso);
+  const seccion = cleanSeccionCode(cargo.seccion_raw || cargo.seccion);
+  return `${curso}${seccion}`.trim();
+}
+
+export function formatCargoCompactCode(
+  cargo?: {
+    curso?: string | null;
+    curso_raw?: string | null;
+    seccion?: string | null;
+    seccion_raw?: string | null;
+    turno?: string | null;
+    turno_codigo?: string | null;
+  } | null
+): string {
+  if (!cargo) return '';
+  const cursoDiv = formatCargoCursoDivision(cargo);
+  const turnoCode = getTurnoShortCode(cargo.turno, cargo.turno_codigo);
+  return [cursoDiv, turnoCode].filter(Boolean).join(' ').trim();
+}
+
+export function normalizeLegacyCargoText(text?: string | null): string {
+  if (!text) return '';
+  return text.replace(
+    /\b([A-Za-z0-9]+)\s*°\s*Div\.?\s*([A-Za-z0-9]+)(?:\s*\(([^)]+)\))?/gi,
+    (_full, curso: string, seccion: string, turnoRaw?: string) => {
+      const turnoCode = turnoRaw ? getTurnoShortCode(turnoRaw) : '';
+      return `${curso.trim()}${seccion.trim()}${turnoCode ? ` ${turnoCode}` : ''}`;
+    }
+  );
+}
+
 export function isEducacionFisicaCargo(cargo: Cargo): boolean {
   const desc = (cargo.descripcion || '').toLowerCase();
   return desc.includes('educación física') || desc.includes('educacion fisica') || desc.includes('efi');

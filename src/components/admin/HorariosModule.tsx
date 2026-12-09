@@ -27,6 +27,12 @@ import {
 } from 'lucide-react';
 import { Cargo, Horario, DiaSemana, Puesto, Agent } from '../../types';
 import { dataService } from '../../services/dataService';
+import {
+  cleanCursoCode,
+  cleanSeccionCode,
+  formatCargoCompactCode,
+  getTurnoShortCode,
+} from '../../utils/horariosUtils';
 
 const DIAS_SEMANA: DiaSemana[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -213,8 +219,9 @@ export const HorariosModule: React.FC = () => {
         const matchSec = String(c.secuencia || '').toLowerCase().includes(q);
         const matchCurso = c.curso?.toLowerCase().includes(q);
         const matchSecDiv = c.seccion?.toLowerCase().includes(q);
+        const matchCompact = formatCargoCompactCode(c).toLowerCase().includes(q);
         const matchDoc = doc.includes(q);
-        if (!matchDesc && !matchSec && !matchCurso && !matchSecDiv && !matchDoc) {
+        if (!matchDesc && !matchSec && !matchCurso && !matchSecDiv && !matchCompact && !matchDoc) {
           return false;
         }
       }
@@ -631,7 +638,7 @@ export const HorariosModule: React.FC = () => {
                 >
                   <option value="TODOS">Todos los cursos</option>
                   {distinctCursos.map((c) => (
-                    <option key={c} value={c}>{c}</option>
+                    <option key={c} value={c}>{cleanCursoCode(c)}</option>
                   ))}
                 </select>
               </div>
@@ -646,7 +653,7 @@ export const HorariosModule: React.FC = () => {
                 >
                   <option value="TODOS">Todas las divisiones</option>
                   {distinctDivisiones.map((d) => (
-                    <option key={d} value={d}>{d}</option>
+                    <option key={d} value={d}>{cleanSeccionCode(d)}</option>
                   ))}
                 </select>
               </div>
@@ -745,12 +752,7 @@ export const HorariosModule: React.FC = () => {
                             SEC. {cargo.secuencia}
                           </span>
 
-                          {/* Curso y División */}
-                          <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            {cargo.curso} {cargo.seccion}
-                          </span>
-
-                          {/* Turno */}
+                          {/* Cargo compacto: ej. 2A TM */}
                           <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
                             cargo.turno === 'Mañana' || cargo.turno_codigo === 'M'
                               ? 'bg-amber-50 text-amber-800 border border-amber-200'
@@ -758,7 +760,7 @@ export const HorariosModule: React.FC = () => {
                               ? 'bg-orange-50 text-orange-800 border border-orange-200'
                               : 'bg-purple-50 text-purple-800 border border-purple-200'
                           }`}>
-                            Turno {cargo.turno}
+                            {formatCargoCompactCode(cargo)}
                           </span>
 
                           {/* Obligaciones / Horas */}
@@ -931,7 +933,7 @@ export const HorariosModule: React.FC = () => {
                   className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   {distinctCursos.map((c) => (
-                    <option key={c} value={c}>{c}</option>
+                    <option key={c} value={c}>{cleanCursoCode(c)}</option>
                   ))}
                 </select>
               </div>
@@ -945,7 +947,7 @@ export const HorariosModule: React.FC = () => {
                   className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   {distinctDivisiones.map((d) => (
-                    <option key={d} value={d}>{d}</option>
+                    <option key={d} value={d}>{cleanSeccionCode(d)}</option>
                   ))}
                 </select>
               </div>
@@ -968,7 +970,7 @@ export const HorariosModule: React.FC = () => {
               <div>
                 <span className="text-xs text-blue-400 font-bold uppercase tracking-wider block">Horario Semanal Escolar</span>
                 <h3 className="text-lg font-black tracking-tight">
-                  {gridCurso} {gridDivision} - Turno {gridTurno}
+                  {formatCargoCompactCode({ curso: gridCurso, seccion: gridDivision, turno: gridTurno })}
                 </h3>
               </div>
               <span className="text-xs font-medium text-slate-400">
@@ -1114,7 +1116,9 @@ export const HorariosModule: React.FC = () => {
                                       {entry.cargo.descripcion}
                                     </div>
                                     <div className="text-[10px] font-semibold text-emerald-700">
-                                      {isContraturno ? `Contraturno (${entry.cargo.turno})` : `Turno ${entry.cargo.turno}`}
+                                      {isContraturno
+                                        ? `Contraturno (${getTurnoShortCode(entry.cargo.turno, entry.cargo.turno_codigo)})`
+                                        : formatCargoCompactCode(entry.cargo)}
                                     </div>
                                     {doc && (
                                       <div className="text-[10px] text-slate-500 truncate" title={doc.nombre}>
@@ -1171,10 +1175,7 @@ export const HorariosModule: React.FC = () => {
                     SEC. {editingCargo.secuencia}
                   </span>
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-300">
-                    {editingCargo.curso} {editingCargo.seccion}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-300">
-                    Turno {editingCargo.turno}
+                    {formatCargoCompactCode(editingCargo)}
                   </span>
                   <span className="text-[11px] text-slate-400">
                     {editingCargo.obligaciones} obligaciones
@@ -1244,7 +1245,7 @@ export const HorariosModule: React.FC = () => {
                 {/* Quick Presets for current Turno */}
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                    Atajos de módulos para Turno {editingCargo.turno}:
+                    Atajos de módulos ({getTurnoShortCode(editingCargo.turno, editingCargo.turno_codigo)}):
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {currentTurnoPresets.map((preset) => (

@@ -44,9 +44,13 @@ import {
   MODULOS_MANANA,
   MODULOS_TARDE,
   MODULOS_VESPERTINO,
+  cleanCursoCode,
+  cleanSeccionCode,
   formatAgentNameTitleCase,
+  formatCargoCompactCode,
   getCargoSlotsForDay,
   getDiaSemanaFromYMD,
+  getTurnoShortCode,
   timeToMinutes,
 } from '../utils/horariosUtils';
 
@@ -496,6 +500,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
         (slot.cargo.secuencia || '').toLowerCase().includes(q) ||
         (slot.cargo.curso || '').toLowerCase().includes(q) ||
         (slot.cargo.seccion || '').toLowerCase().includes(q) ||
+        formatCargoCompactCode(slot.cargo).toLowerCase().includes(q) ||
         slot.moduloLabel.toLowerCase().includes(q) ||
         assignedNames.includes(q)
       );
@@ -1050,7 +1055,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                       {cursoOptions.length === 0 && <option value="">Sin cursos</option>}
                       {cursoOptions.map((c) => (
                         <option key={c} value={c}>
-                          {c}
+                          {cleanCursoCode(c)}
                         </option>
                       ))}
                     </select>
@@ -1068,7 +1073,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                       {seccionOptions.length === 0 && <option value="">Sin división</option>}
                       {seccionOptions.map((s) => (
                         <option key={s} value={s}>
-                          {s}
+                          {cleanSeccionCode(s)}
                         </option>
                       ))}
                     </select>
@@ -1081,7 +1086,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
 
                 {courseDaySlots.length === 0 ? (
                   <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-500">
-                    No se encontraron horarios cargados para {selectedCurso} {selectedSeccion} el día {diaSemana} en el turno seleccionado. Revise en "Todos los Cargos del Día" si corresponde a otro turno o cargo institucional.
+                    No se encontraron horarios cargados para {cleanCursoCode(selectedCurso)}{cleanSeccionCode(selectedSeccion)} el día {diaSemana} en el turno seleccionado. Revise en "Todos los Cargos del Día" si corresponde a otro turno o cargo institucional.
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -1130,7 +1135,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                                   {slot.cargo.descripcion}
                                                 </div>
                                                 <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                                                  Sec. {slot.cargo.secuencia} • {slot.horario.horaIngreso}–{slot.horario.horaSalida} • {slot.cargo.turno}
+                                                  Sec. {slot.cargo.secuencia} • {formatCargoCompactCode(slot.cargo)} • {slot.horario.horaIngreso}–{slot.horario.horaSalida}
                                                 </div>
                                               </div>
                                             </div>
@@ -1245,7 +1250,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                     </span>
                                   </div>
                                   <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                                    {slot.moduloLabel} • Sec. {slot.cargo.secuencia} • {slot.cargo.turno}
+                                    {slot.moduloLabel} • Sec. {slot.cargo.secuencia} • {formatCargoCompactCode(slot.cargo)}
                                   </div>
                                   {assigned.length === 0 ? (
                                     <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
@@ -1472,9 +1477,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                   a.agenteAusenteId === selectedAgent.id
                               );
                               const checked = selectedAgentSlotKeys.includes(slot.slotKey);
-                              const cursoDiv = [slot.cargo.curso, slot.cargo.seccion]
-                                .filter(Boolean)
-                                .join(' ');
+                              const cursoDiv = formatCargoCompactCode(slot.cargo);
                               return (
                                 <label
                                   key={slot.slotKey}
@@ -1514,9 +1517,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                       </span>
                                     </div>
                                     <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2">
-                                      <span>{cursoDiv || 'Institucional'}</span>
-                                      <span>•</span>
-                                      <span>Turno {slot.cargo.turno}</span>
+                                      <span className="font-semibold text-slate-700">{cursoDiv || 'Institucional'}</span>
                                       <span>•</span>
                                       <span className="font-mono">Sec. {slot.cargo.secuencia}</span>
                                       <span>•</span>
@@ -1626,9 +1627,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                         {filteredAllDaySlots.map((slot) => {
                           const assigned = getAssignedAgentsForCargo(slot.cargo.id);
                           const activeAbs = findSlotActiveAusencias(slot);
-                          const cursoDiv = [slot.cargo.curso, slot.cargo.seccion]
-                            .filter(Boolean)
-                            .join(' ');
+                          const cursoDiv = formatCargoCompactCode(slot.cargo);
                           return (
                             <tr key={slot.slotKey} className="hover:bg-slate-50/70">
                               <td className="py-2.5 px-3 align-top whitespace-nowrap">
@@ -1649,11 +1648,8 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                 </div>
                               </td>
                               <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                                <div className="font-medium text-slate-800">
-                                  {cursoDiv || 'Institucional'}
-                                </div>
-                                <div className="text-[11px] text-slate-500">
-                                  Turno {slot.cargo.turno}
+                                <div className="font-semibold text-slate-800">
+                                  {cursoDiv || `Institucional • ${getTurnoShortCode(slot.cargo.turno, slot.cargo.turno_codigo)}`}
                                 </div>
                               </td>
                               <td className="py-2.5 px-3 align-top">
@@ -1764,9 +1760,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                         agenteAusenteLegajo: aus.agenteAusenteLegajo,
                       });
                     const isAnulada = aus.estado === 'anulada';
-                    const cursoDiv = cargo
-                      ? [cargo.curso, cargo.seccion].filter(Boolean).join(' ')
-                      : '';
+                    const cursoDiv = cargo ? formatCargoCompactCode(cargo) : '';
                     const editsCount = Math.max(0, (aus.historialEdiciones?.length || 1) - 1);
 
                     return (
@@ -1791,7 +1785,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                             {cargo?.descripcion || `Cargo ${aus.cargoId}`}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {cursoDiv || 'Institucional'} • Turno {aus.turno}
+                            {cursoDiv || `Institucional • ${getTurnoShortCode(aus.turno)}`}
                             {cargo?.secuencia ? ` • Sec. ${cargo.secuencia}` : ''}
                           </div>
                         </td>

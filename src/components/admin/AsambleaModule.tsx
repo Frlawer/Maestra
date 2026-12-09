@@ -20,6 +20,12 @@ import {
 } from 'lucide-react';
 import { dataService, calculateDaysBetween, formatDMY, normalizeSisoDate } from '../../services/dataService';
 import { Cargo, Puesto, Agent, LicenseRequest } from '../../types';
+import {
+  cleanCursoCode,
+  cleanSeccionCode,
+  formatCargoCompactCode,
+  getTurnoShortCode,
+} from '../../utils/horariosUtils';
 
 export interface AsambleaItem {
   id: string;
@@ -238,7 +244,8 @@ export const AsambleaModule: React.FC = () => {
         const matchLeg = (item.docenteLegajo || '').toLowerCase().includes(q);
         const matchCurso = item.curso.toLowerCase().includes(q);
         const matchSec2 = item.seccion.toLowerCase().includes(q);
-        return matchSec || matchDesc || matchDoc || matchLeg || matchCurso || matchSec2;
+        const matchCompact = formatCargoCompactCode(item).toLowerCase().includes(q);
+        return matchSec || matchDesc || matchDoc || matchLeg || matchCurso || matchSec2 || matchCompact;
       }
 
       return true;
@@ -271,9 +278,9 @@ export const AsambleaModule: React.FC = () => {
 
     const rows = filteredItems.map((i) => [
       i.secuencia,
-      i.turno,
-      i.curso,
-      i.seccion,
+      getTurnoShortCode(i.turno),
+      cleanCursoCode(i.curso),
+      cleanSeccionCode(i.seccion),
       `"${i.descripcion}"`,
       i.obligaciones,
       i.tipoDisponibilidad === 'VACANTE' ? 'VACANTE' : 'SUPLENCIA POR LICENCIA LARGA',
@@ -521,13 +528,12 @@ export const AsambleaModule: React.FC = () => {
 
                     {/* Turno */}
                     <td className="py-3 px-4 font-semibold text-slate-700">
-                      {item.turno}
+                      {getTurnoShortCode(item.turno)}
                     </td>
 
                     {/* Curso / Div */}
                     <td className="py-3 px-4">
-                      <span className="font-bold text-slate-800">{item.curso}</span>{' '}
-                      <span className="text-slate-500">{item.seccion}</span>
+                      <span className="font-bold text-slate-800">{formatCargoCompactCode(item)}</span>
                     </td>
 
                     {/* Materia / Cargo */}
@@ -645,12 +651,12 @@ export const AsambleaModule: React.FC = () => {
                   <span className="font-bold text-sm text-slate-900">{selectedItemDetail.descripcion}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Curso y Sección</span>
-                  <span className="font-bold text-sm text-slate-900">{selectedItemDetail.curso} {selectedItemDetail.seccion}</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Curso y Turno</span>
+                  <span className="font-bold text-sm text-slate-900">{formatCargoCompactCode(selectedItemDetail)}</span>
                 </div>
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block">Turno</span>
-                  <span className="font-bold text-slate-800">{selectedItemDetail.turno}</span>
+                  <span className="font-bold text-slate-800">{getTurnoShortCode(selectedItemDetail.turno)}</span>
                 </div>
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block">Horas / Obligaciones</span>
