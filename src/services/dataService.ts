@@ -2615,17 +2615,55 @@ class DataService {
   }
 
   public async createLicenseRequest(
-    data: Omit<LicenseRequest, 'id' | 'createdAt' | 'status' | 'source' | 'historialEstados'> & { id?: string }
+    data: Omit<LicenseRequest, 'id' | 'createdAt' | 'status' | 'source' | 'historialEstados' | 'signatureDataUrl'> & {
+      id?: string;
+      signatureDataUrl?: string;
+      initialStatus?: LicenseStatus;
+      adminEmail?: string;
+      statusDetail?: string;
+      createdByAdmin?: boolean;
+    }
   ): Promise<LicenseRequest> {
-    const codeId = data.id || generateLicenseRequestCode();
+    const {
+      initialStatus,
+      adminEmail,
+      statusDetail,
+      createdByAdmin,
+      signatureDataUrl,
+      ...restData
+    } = data;
+
+    const codeId = restData.id || generateLicenseRequestCode();
+    const targetStatus: LicenseStatus = initialStatus || 'Pendiente';
+    const nowIso = new Date().toISOString();
+    const actorEmail = (adminEmail || '').trim();
+    const cleanStatusDetail = (statusDetail || '').trim();
+
+    const initialHistory: HistorialEstadoSolicitud[] =
+      createdByAdmin || targetStatus !== 'Pendiente'
+        ? [
+            {
+              id: 'h-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+              estadoAnterior: 'Pendiente',
+              estadoNuevo: targetStatus,
+              fecha: nowIso,
+              usuario: actorEmail || 'admin@cpem.edu.ar',
+              detalle:
+                cleanStatusDetail ||
+                `Carga administrativa directa desde secretaría (estado inicial: ${targetStatus}).`,
+            },
+          ]
+        : [];
+
     const newReq: LicenseRequest = {
-      ...data,
-      postDescription: normalizeLegacyCargoText(data.postDescription),
+      ...restData,
+      postDescription: normalizeLegacyCargoText(restData.postDescription),
+      signatureDataUrl: signatureDataUrl || '',
       id: codeId,
-      status: 'Pendiente',
-      createdAt: new Date().toISOString(),
+      status: targetStatus,
+      createdAt: nowIso,
       source: 'Solicitud',
-      historialEstados: [],
+      historialEstados: initialHistory,
     };
 
     const empClean = (newReq.employeeNumber || '').trim().toLowerCase();
@@ -2667,11 +2705,17 @@ class DataService {
       obligaciones: obligacionesNum,
       detalle_solicitud: newReq.note || newReq.detail || '',
       codigo: newReq.id,
-      estado: 'Pendiente',
+      estado: targetStatus,
       signature_data_url: newReq.signatureDriveUrl || newReq.signatureDataUrl || null,
       justificacion_url: newReq.justificationDriveUrl || newReq.justificationDataUrl || null,
       fecha_carga: newReq.createdAt,
     };
+
+    if (cleanStatusDetail || targetStatus !== 'Pendiente') {
+      basePayload.detalle_estado =
+        cleanStatusDetail ||
+        `Carga administrativa directa desde secretaría (${targetStatus}).`;
+    }
 
     let res = await this.insertWithIdentityFallback(
       'solicitud_licencias',
@@ -2706,14 +2750,27 @@ class DataService {
 
     this.requests.unshift(newReq);
 
+    if (initialHistory.length > 0) {
+      await this.persistSolicitudHistory(
+        newReq,
+        'Pendiente',
+        targetStatus,
+        initialHistory[0].usuario,
+        initialHistory[0].detalle
+      );
+    }
+
     const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'CREACION_SOLICITUD',
       targetRequestId: newReq.id,
       employeeNumber: newReq.employeeNumber,
       agentName: newReq.agentName,
-      reason: `Solicitud creada para ${newReq.postDescription}`,
-      timestamp: new Date().toISOString(),
+      reason: createdByAdmin
+        ? `Licencia cargada desde dashboard (${targetStatus}) para ${newReq.postDescription}.${cleanStatusDetail ? ` ${cleanStatusDetail}` : ''}`
+        : `Solicitud creada para ${newReq.postDescription}`,
+      usuario: actorEmail || undefined,
+      timestamp: nowIso,
     };
     this.auditLogs.unshift(auditEntry);
     this.persistAuditLog(auditEntry);

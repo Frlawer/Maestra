@@ -22,12 +22,14 @@ import {
   XCircle,
   HelpCircle,
   Download,
-  ExternalLink
+  ExternalLink,
+  FilePlus2
 } from 'lucide-react';
 import { LicenseRequest, LicenseStatus, LicenseType } from '../../types';
 import { dataService, calculateDaysBetween, formatDMY, formatDateTimeDMY } from '../../services/dataService';
 import { authService } from '../../services/authService';
 import { getDriveDownloadUrl } from '../../services/googleDriveService';
+import { AdminCreateLicenseModal } from './AdminCreateLicenseModal';
 
 interface SolicitudesAdminModuleProps {
   initialSelectedRequest?: LicenseRequest | null;
@@ -41,6 +43,11 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
   const [requests, setRequests] = useState<LicenseRequest[]>(() => dataService.getRequests());
   const [licenseTypes, setLicenseTypes] = useState<LicenseType[]>(() => dataService.getAllLicenseTypes());
   const currentUser = authService.getCurrentUser();
+  const canManageRequests = authService.isAdminOrSuperadmin();
+
+  // Admin license creation modal
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createdBanner, setCreatedBanner] = useState<string | null>(null);
 
   // Multi-selection for Bulk Modification (Section 18)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -310,6 +317,20 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          {canManageRequests && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreatedBanner(null);
+                setShowCreateModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer"
+            >
+              <FilePlus2 className="w-4 h-4" />
+              <span>Cargar Licencia</span>
+            </button>
+          )}
+
           {/* Toggle Filters Button */}
           <button
             type="button"
@@ -330,7 +351,7 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
           </button>
 
           {/* Section 18: Modificar estado seleccionado */}
-          {selectedIds.length > 0 && (
+          {canManageRequests && selectedIds.length > 0 && (
             <button
               onClick={() => setShowBulkModal(true)}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm shadow-md transition-all animate-scale-up"
@@ -341,6 +362,22 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
           )}
         </div>
       </div>
+
+      {createdBanner && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 text-xs sm:text-sm text-emerald-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="font-semibold">{createdBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCreatedBanner(null)}
+            className="text-emerald-700 hover:text-emerald-900 p-0.5"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* ACTIVE FILTERS SUMMARY WHEN PANEL IS HIDDEN */}
       {!showFilters && activeFiltersCount > 0 && (
@@ -1036,6 +1073,20 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {canManageRequests && (
+        <AdminCreateLicenseModal
+          isOpen={showCreateModal}
+          onClose={() => setShowCreateModal(false)}
+          onCreated={(created) => {
+            refreshRequests();
+            setCreatedBanner(
+              `Licencia ${created.id} registrada para ${created.agentName} con estado ${created.status}.`
+            );
+          }}
+          adminEmail={currentUser?.email || 'admin@cpem.edu.ar'}
+        />
       )}
     </div>
   );

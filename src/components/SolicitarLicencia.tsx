@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Agent, AssignedPost, LicenseType, LicenseRequest } from '../types';
 import { dataService, calculateDaysBetween, formatYMD, formatDMY, generateLicenseRequestCode } from '../services/dataService';
+import { evaluateLicenseRules } from '../utils/licenseValidation';
 import { 
   uploadFileToDrive, 
   FOLDER_FIRMAS_ID,
@@ -250,72 +251,16 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
       errors.licenseType = 'Debe seleccionar un tipo de licencia reglamentario.';
     } else {
       // 7. Reglas de la licencia (consecutivos, tope mensual, tope anual y usos por año)
-      const totalDays = calculateDaysBetween(dateFrom, dateTo);
-      if (!selectedType.sinLimite) {
-        if (selectedType.maxConsecutiveDays && totalDays > selectedType.maxConsecutiveDays) {
-          errors.rules = `El tipo de licencia seleccionado (${selectedType.code}) permite hasta un máximo de ${selectedType.maxConsecutiveDays} días consecutivos por solicitud (solicitados: ${totalDays} días).`;
-        } else if (currentAgent && dateFrom) {
-          const targetYear = dateFrom.slice(0, 4);
-          const targetMonth = dateFrom.slice(0, 7);
-          const agentEmp = (currentAgent.employeeNumber || '').trim().toLowerCase();
-          const agentDniDigits = (currentAgent.dni || '').replace(/\D/g, '');
-
-          const agentReqsSameType = dataService.getRequests().filter((r) => {
-            if (r.status === 'Rechazada' || r.status === 'Eliminada') return false;
-            const sameAgent =
-              (agentEmp && (r.employeeNumber || '').trim().toLowerCase() === agentEmp) ||
-              (agentDniDigits && (r.agentDni || '').replace(/\D/g, '') === agentDniDigits);
-            if (!sameAgent) return false;
-            return (
-              r.licenseTypeId === selectedType.id ||
-              (selectedType.code && r.licenseTypeCode.toLowerCase() === selectedType.code.toLowerCase())
-            );
-          });
-
-          // Tope mensual (diasMensuales)
-          if (selectedType.diasMensuales && selectedType.diasMensuales > 0) {
-            const usedMonthDays = agentReqsSameType
-              .filter((r) => r.dateFrom && r.dateFrom.startsWith(targetMonth))
-              .reduce((acc, r) => acc + calculateDaysBetween(r.dateFrom, r.dateTo), 0);
-
-            if (usedMonthDays + totalDays > selectedType.diasMensuales) {
-              errors.rules = `Excede el tope mensual de ${selectedType.diasMensuales} días para ${selectedType.code} en ${targetMonth} (acumulados: ${usedMonthDays} días, solicitados: ${totalDays} días).`;
-            }
-          }
-
-          // Tope anual de días (diasTotales / maxDaysPerYear)
-          const annualLimit = selectedType.diasTotales ?? selectedType.maxDaysPerYear;
-          if (!errors.rules && annualLimit && annualLimit > 0) {
-            const usedReqYearDays = agentReqsSameType
-              .filter((r) => r.dateFrom && r.dateFrom.startsWith(targetYear))
-              .reduce((acc, r) => acc + calculateDaysBetween(r.dateFrom, r.dateTo), 0);
-
-            const matchingSisoDays = dataService.getSisoLicenses().filter((s) => {
-              const sEmp = String(s.nroEmpleado || s.nro_empleado || '').trim().toLowerCase();
-              const sDni = String(s.dni || '').replace(/\D/g, '');
-              const sameAgent = (agentEmp && sEmp === agentEmp) || (agentDniDigits && sDni === agentDniDigits);
-              if (!sameAgent) return false;
-              const sYear = String(s.desde || s.fecha_desde || '').slice(0, 4);
-              const sCod = String(s.codLicencia || s.cod_licencia || '').trim().toLowerCase();
-              return sYear === targetYear && selectedType.code && sCod === selectedType.code.toLowerCase();
-            }).reduce((acc, s) => acc + (Number(s.dias) || 0), 0);
-
-            const usedYearDays = usedReqYearDays + matchingSisoDays;
-            if (usedYearDays + totalDays > annualLimit) {
-              errors.rules = `Excede el cupo anual de ${annualLimit} días para ${selectedType.code} en ${targetYear} (utilizados: ${usedYearDays} días, solicitados: ${totalDays} días).`;
-            }
-          }
-
-          // Tope de cantidad de usos por año (maxUsagePerYear)
-          if (!errors.rules && selectedType.maxUsagePerYear && selectedType.maxUsagePerYear > 0) {
-            const usedCount = agentReqsSameType.filter(
-              (r) => r.dateFrom && r.dateFrom.startsWith(targetYear)
-            ).length;
-            if (usedCount + 1 > selectedType.maxUsagePerYear) {
-              errors.rules = `Alcanzó el máximo de ${selectedType.maxUsagePerYear} usos anuales permitidos para ${selectedType.code} en ${targetYear} (registrados: ${usedCount}).`;
-            }
-          }
-        }
+      const ruleEval = evaluateLicenseRules({
+        agent: currentAgent,
+        licenseType: selectedType,
+        dateFrom,
+        dateTo,
+        existingRequests: dataService.getRequests(),
+        sisoLicenses: dataService.getSisoLicenses(),
+      });
+      if (ruleEval.ruleError) {
+        errors.rules = ruleEval.ruleError;
       }
 
       // 8. Obligaciones: cantidad de obligaciones que afectan a la licencia (entre 1 y 6)
