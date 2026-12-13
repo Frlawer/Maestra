@@ -34,6 +34,7 @@ interface AdminCreateLicenseModalProps {
   onClose: () => void;
   onCreated: (created: LicenseRequest) => void;
   adminEmail: string;
+  initialAgent?: Agent | null;
 }
 
 const ADMIN_INITIAL_STATUS_OPTIONS: LicenseStatus[] = [
@@ -51,6 +52,7 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
   onClose,
   onCreated,
   adminEmail,
+  initialAgent = null,
 }) => {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [licenseTypes, setLicenseTypes] = useState<LicenseType[]>([]);
@@ -99,10 +101,37 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
 
     setAgentSearch('');
     setIncludeInactiveAgents(false);
-    setSelectedAgent(null);
-    setAssignedPosts([]);
-    setPostSelectionType('SPECIFIC');
-    setSelectedPostIds([]);
+
+    if (initialAgent) {
+      const matched =
+        allAgents.find(
+          (a) =>
+            a.id === initialAgent.id ||
+            (initialAgent.agente_id && a.agente_id === initialAgent.agente_id) ||
+            (initialAgent.employeeNumber &&
+              a.employeeNumber.trim().toLowerCase() ===
+                initialAgent.employeeNumber.trim().toLowerCase())
+        ) || initialAgent;
+      setSelectedAgent(matched);
+      const posts = matched.posts || [];
+      setAssignedPosts(posts);
+      if (posts.length > 0) {
+        setPostSelectionType('SPECIFIC');
+        setSelectedPostIds([posts[0].id]);
+      } else {
+        setPostSelectionType('ALL');
+        setSelectedPostIds([]);
+      }
+      if (matched.activo === false) {
+        setIncludeInactiveAgents(true);
+      }
+    } else {
+      setSelectedAgent(null);
+      setAssignedPosts([]);
+      setPostSelectionType('SPECIFIC');
+      setSelectedPostIds([]);
+    }
+
     setDateFrom(todayStr);
     setDateTo(todayStr);
     setSelectedTypeId(availableTypes[0]?.id || '');
@@ -117,7 +146,7 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
     setFormError(null);
     setIsSubmitting(false);
     setUploadProgressText(null);
-  }, [isOpen, todayStr]);
+  }, [isOpen, todayStr, initialAgent]);
 
   const filteredAgents = useMemo(() => {
     const q = agentSearch.trim().toLowerCase();
@@ -328,7 +357,7 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
   const totalCalculatedDays = calculateDaysBetween(dateFrom, dateTo);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
       <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-scale-up my-6 flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Users,
   Briefcase,
@@ -8,10 +8,13 @@ import {
   CheckCircle2,
   AlertTriangle,
   CalendarDays,
+  FilePlus2,
 } from 'lucide-react';
 import { Agent, Cargo, DiaSemana, Horario, Puesto } from '../../types';
 import { dataService, formatDMY } from '../../services/dataService';
+import { authService } from '../../services/authService';
 import { formatCargoCompactCode, getTurnoShortCode } from '../../utils/horariosUtils';
+import { AdminCreateLicenseModal } from './AdminCreateLicenseModal';
 
 const DIAS_CRONOGRAMA: DiaSemana[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -44,6 +47,11 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
   puestos,
   onClose,
 }) => {
+  const canManageRequests = authService.isAdminOrSuperadmin();
+  const [showCreateLicenseModal, setShowCreateLicenseModal] = useState(false);
+  const [createdLicenseMsg, setCreatedLicenseMsg] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
   const viewingAgentSchedule = useMemo(() => {
     const assignedPuestos = puestos.filter((p) =>
       p.agentesAsignados.some(
@@ -189,11 +197,14 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
   const empLower = (agent.employeeNumber || '').trim().toLowerCase();
   const dniDigits = (agent.dni || '').replace(/\D/g, '');
 
-  const agentReqs = empLower
-    ? dataService
-        .getRequests()
-        .filter((r) => (r.employeeNumber || '').trim().toLowerCase() === empLower)
-    : [];
+  const agentReqs = useMemo(() => {
+    void refreshTick;
+    return empLower
+      ? dataService
+          .getRequests()
+          .filter((r) => (r.employeeNumber || '').trim().toLowerCase() === empLower)
+      : [];
+  }, [empLower, refreshTick]);
 
   const sisoList =
     empLower || dniDigits
@@ -205,46 +216,79 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
       : [];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-2 sm:p-4"
-      onClick={onClose}
-    >
+    <>
       <div
-        className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-2 sm:p-4"
+        onClick={onClose}
       >
-        {/* Modal Header (Fijo) */}
-        <div className="shrink-0 flex items-center justify-between border-b border-slate-100 px-4 sm:px-6 py-3.5 sm:py-4 bg-white">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-lg shrink-0">
-              {agent.fullName.charAt(0)}
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-bold text-base sm:text-lg text-slate-900 leading-tight truncate">
-                {agent.fullName}
-              </h3>
-              <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                <span>Legajo: {agent.employeeNumber}</span>
-                <span>DNI: {agent.dni}</span>
-                <span className={agent.activo ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                  {agent.activo ? '● Activo' : '● Inactivo'}
-                </span>
+        <div
+          className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Modal Header (Fijo) */}
+          <div className="shrink-0 flex items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-6 py-3.5 sm:py-4 bg-white">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-lg shrink-0">
+                {agent.fullName.charAt(0)}
               </div>
+              <div className="min-w-0">
+                <h3 className="font-bold text-base sm:text-lg text-slate-900 leading-tight truncate">
+                  {agent.fullName}
+                </h3>
+                <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                  <span>Legajo: {agent.employeeNumber}</span>
+                  <span>DNI: {agent.dni}</span>
+                  <span className={agent.activo ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                    {agent.activo ? '● Activo' : '● Inactivo'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {canManageRequests && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatedLicenseMsg(null);
+                    setShowCreateLicenseModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-colors cursor-pointer"
+                  title="Cargar nueva licencia para este agente"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>Cargar Licencia</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors shrink-0"
+                title="Cerrar"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors shrink-0"
-            title="Cerrar"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
+          {/* Scrollable Body */}
+          <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
+            {createdLicenseMsg && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 text-xs sm:text-sm text-emerald-900">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="font-semibold">{createdLicenseMsg}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreatedLicenseMsg(null)}
+                  className="text-emerald-700 hover:text-emerald-900 p-0.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           {/* Datos Personales */}
           <div className="space-y-2">
             <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -574,17 +618,33 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
           </div>
         </div>
 
-        {/* Modal Footer (Fijo) */}
-        <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-slate-100 bg-slate-50/70 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="py-2 px-5 rounded-xl bg-slate-200/80 hover:bg-slate-300/80 text-slate-800 font-semibold text-xs sm:text-sm transition-colors"
-          >
-            Cerrar Legajo
-          </button>
+          {/* Modal Footer (Fijo) */}
+          <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-slate-100 bg-slate-50/70 flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="py-2 px-5 rounded-xl bg-slate-200/80 hover:bg-slate-300/80 text-slate-800 font-semibold text-xs sm:text-sm transition-colors"
+            >
+              Cerrar Legajo
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+
+      {canManageRequests && (
+        <AdminCreateLicenseModal
+          isOpen={showCreateLicenseModal}
+          initialAgent={agent}
+          onClose={() => setShowCreateLicenseModal(false)}
+          onCreated={(created) => {
+            setRefreshTick((t) => t + 1);
+            setCreatedLicenseMsg(
+              `Licencia ${created.id} registrada correctamente (${created.status}).`
+            );
+          }}
+          adminEmail={authService.getCurrentUser()?.email || 'admin@cpem.edu.ar'}
+        />
+      )}
+    </>
   );
 };
