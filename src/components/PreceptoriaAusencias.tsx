@@ -263,7 +263,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
   }, [agents]);
 
   const activeLicensesMap = useMemo(
-    () => dataService.getActiveLicensesMap(fecha),
+    () => dataService.getActiveLicensesListMap(fecha),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [fecha, ausenciasAll, agents]
   );
@@ -325,10 +325,9 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
       .sort((a, b) => a.orden - b.orden);
   };
 
-  const getAgentLicenseHint = (ag: Agent) => {
-    const legKey = String(ag.employeeNumber || ag.legajo || '').trim().toLowerCase();
-    const dniKey = String(ag.dni || '').replace(/\D/g, '');
-    return (legKey && activeLicensesMap.get(legKey)) || (dniKey && activeLicensesMap.get(dniKey)) || null;
+  const getAgentLicenseHint = (ag: Agent, cargo?: Cargo | null) => {
+    const puesto = cargo ? puestoByCargoId.get(cargo.id) : undefined;
+    return dataService.getActiveLicenseForAgent(activeLicensesMap, ag, cargo, puesto);
   };
 
   // All scheduled slots on chosen weekday
@@ -1147,7 +1146,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                             ) : (
                                               <div className="space-y-1">
                                                 {assigned.map(({ agente, situacionRevista }) => {
-                                                  const lic = getAgentLicenseHint(agente);
+                                                  const lic = getAgentLicenseHint(agente, slot.cargo);
                                                   const alreadyAbsent = activeAbs.some(
                                                     (a) => a.agenteAusenteId === agente.id
                                                   );
@@ -1259,7 +1258,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                                   ) : (
                                     <div className="space-y-1">
                                       {assigned.map(({ agente, situacionRevista }) => {
-                                        const lic = getAgentLicenseHint(agente);
+                                        const lic = getAgentLicenseHint(agente, slot.cargo);
                                         const alreadyAbsent = activeAbs.some(
                                           (a) => a.agenteAusenteId === agente.id
                                         );
@@ -1914,7 +1913,7 @@ export const PreceptoriaAusencias: React.FC<PreceptoriaAusenciasProps> = ({
                   <div className="space-y-1.5">
                     {registerAssignedAgents.map(({ agente, situacionRevista }) => {
                       const selected = registerAgenteId === agente.id;
-                      const lic = getAgentLicenseHint(agente);
+                      const lic = getAgentLicenseHint(agente, registerModalSlot.cargo);
                       return (
                         <button
                           key={agente.id}

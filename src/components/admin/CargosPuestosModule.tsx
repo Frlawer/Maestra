@@ -126,7 +126,9 @@ export const CargosPuestosModule: React.FC = () => {
   );
   const [puestos, setPuestos] = useState<Puesto[]>(() => dataService.getPuestos());
   const [agents, setAgents] = useState<Agent[]>(() => dataService.getAgents());
-  const [activeLicensesMap, setActiveLicensesMap] = useState(() => dataService.getActiveLicensesMap());
+  const [activeLicensesMap, setActiveLicensesMap] = useState(() =>
+    dataService.getActiveLicensesListMap()
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSectionTab, setActiveSectionTab] = useState<'cargos' | 'areas'>('cargos');
 
@@ -240,7 +242,7 @@ export const CargosPuestosModule: React.FC = () => {
     setHasNativeSiglasCol(dataService.hasNativeAreasSiglasColumn());
     setPuestos(dataService.getPuestos());
     setAgents(dataService.getAgents());
-    setActiveLicensesMap(dataService.getActiveLicensesMap());
+    setActiveLicensesMap(dataService.getActiveLicensesListMap());
   };
 
   useEffect(() => {
@@ -1001,19 +1003,14 @@ export const CargosPuestosModule: React.FC = () => {
                               const isSpecialNote = asig.notaEspecial || (!ag && asig.observacion);
                               const noteText = asig.notaEspecial || asig.observacion || '';
 
-                              // Check if agent has active license (Solicitudes o SISO)
+                              // Check if agent has active license covering THIS specific cargo/puesto
                               const activeLic = ag
-                                ? (ag.employeeNumber
-                                    ? activeLicensesMap.get(ag.employeeNumber.trim().toLowerCase())
-                                    : undefined) ||
-                                  (ag.legajo
-                                    ? activeLicensesMap.get(String(ag.legajo).trim().toLowerCase())
-                                    : undefined) ||
-                                  (ag.dni
-                                    ? activeLicensesMap.get(ag.dni.replace(/\D/g, ''))
-                                    : undefined) ||
-                                  (ag.id ? activeLicensesMap.get(ag.id) : undefined) ||
-                                  null
+                                ? dataService.getActiveLicenseForAgent(
+                                    activeLicensesMap,
+                                    ag,
+                                    cargo,
+                                    puesto
+                                  )
                                 : null;
 
                               const sitLabel = normalizeSituacionRevista(

@@ -3302,42 +3302,80 @@ class DataService {
     return this.sisoImports;
   }
 
-  public getActiveLicensesMap(referenceDate?: string): Map<
+  public doesLicenseCoverPost(
+    info: { postsSelection?: string },
+    cargo?: Pick<Cargo, 'id' | 'cargo_id'> | null,
+    puesto?: Pick<Puesto, 'id' | 'puesto_id'> | null
+  ): boolean {
+    const sel = (info.postsSelection || 'ALL').trim();
+    if (!sel || sel.toUpperCase() === 'ALL') return true;
+    if (!cargo && !puesto) return true;
+
+    const tokens = sel
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0 || tokens.some((t) => t.toUpperCase() === 'ALL')) return true;
+
+    if (puesto) {
+      if (puesto.id && tokens.includes(puesto.id)) return true;
+      if (puesto.puesto_id !== undefined && tokens.includes(String(puesto.puesto_id))) return true;
+    }
+
+    if (cargo) {
+      if (cargo.id && tokens.includes(cargo.id)) return true;
+      if (!puesto && cargo.cargo_id !== undefined && tokens.includes(String(cargo.cargo_id))) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  public getActiveLicensesListMap(referenceDate?: string): Map<
     string,
-    {
+    Array<{
+      id: string;
       source: 'Solicitud' | 'SISO';
       licenseType: string;
       dateFrom: string;
       dateTo: string;
       status: string;
-    }
+      postsSelection: string;
+    }>
   > {
     const today = referenceDate || formatYMD(new Date());
     const map = new Map<
       string,
-      {
+      Array<{
+        id: string;
         source: 'Solicitud' | 'SISO';
         licenseType: string;
         dateFrom: string;
         dateTo: string;
         status: string;
-      }
+        postsSelection: string;
+      }>
     >();
 
-    const setEntry = (
+    const pushEntry = (
       key: string,
       info: {
+        id: string;
         source: 'Solicitud' | 'SISO';
         licenseType: string;
         dateFrom: string;
         dateTo: string;
         status: string;
+        postsSelection: string;
       }
     ) => {
       if (!key || key === '0') return;
-      const existing = map.get(key);
-      if (!existing || info.dateTo > existing.dateTo) {
-        map.set(key, info);
+      const list = map.get(key);
+      if (!list) {
+        map.set(key, [info]);
+      } else if (!list.some((item) => item.id === info.id)) {
+        list.push(info);
       }
     };
 
@@ -3347,14 +3385,16 @@ class DataService {
         const normTo = normalizeSisoDate(r.dateTo);
         if (normFrom && normTo && normFrom <= today && normTo >= today) {
           const info = {
+            id: `sol:${r.id}`,
             source: r.source,
             licenseType: `${r.licenseTypeCode} - ${r.licenseTypeName}`,
             dateFrom: normFrom,
             dateTo: normTo,
             status: r.status,
+            postsSelection: (r.postsSelection || 'ALL').trim() || 'ALL',
           };
-          if (r.employeeNumber) setEntry(r.employeeNumber.trim().toLowerCase(), info);
-          if (r.agentDni) setEntry(r.agentDni.replace(/\D/g, ''), info);
+          if (r.employeeNumber) pushEntry(r.employeeNumber.trim().toLowerCase(), info);
+          if (r.agentDni) pushEntry(r.agentDni.replace(/\D/g, ''), info);
         }
       }
     }
@@ -3370,18 +3410,125 @@ class DataService {
         const licenseType = [codePart, tipoPart].filter(Boolean).join(' - ') || 'Licencia Médica SISO';
 
         const info = {
+          id: `siso:${s.siso_id ?? s.id}`,
           source: 'SISO' as const,
           licenseType,
           dateFrom: normFrom,
           dateTo: normTo,
           status: String(s.justifica || 'SISO').trim(),
+          postsSelection: 'ALL',
         };
 
         const rawLegajo = String(s.nro_empleado ?? s.nroEmpleado ?? '').trim().toLowerCase();
         const rawDni = String(s.dni || '').replace(/\D/g, '');
-        if (rawLegajo) setEntry(rawLegajo, info);
-        if (rawDni) setEntry(rawDni, info);
+        if (rawLegajo) pushEntry(rawLegajo, info);
+        if (rawDni) pushEntry(rawDni, info);
       }
+    }
+
+    return map;
+  }
+
+  public getActiveLicenseForAgent(
+    activeLicensesListMap: Map<
+      string,
+      Array<{
+        id: string;
+        source: 'Solicitud' | 'SISO';
+        licenseType: string;
+        dateFrom: string;
+        dateTo: string;
+        status: string;
+        postsSelection: string;
+      }>
+    >,
+    agent?: Pick<Agent, 'id' | 'employeeNumber' | 'legajo' | 'dni'> | null,
+    cargo?: Pick<Cargo, 'id' | 'cargo_id'> | null,
+    puesto?: Pick<Puesto, 'id' | 'puesto_id'> | null
+  ) {
+    if (!agent) return null;
+    const candidateKeys = [
+      agent.employeeNumber ? agent.employeeNumber.trim().toLowerCase() : '',
+      agent.legajo ? String(agent.legajo).trim().toLowerCase() : '',
+      agent.dni ? agent.dni.replace(/\D/g, '') : '',
+      agent.id || '',
+    ].filter((k) => Boolean(k) && k !== '0');
+
+    const seenIds = new Set<string>();
+    const matches: Array<{
+      id: string;
+      source: 'Solicitud' | 'SISO';
+      licenseType: string;
+      dateFrom: string;
+      dateTo: string;
+      status: string;
+      postsSelection: string;
+    }> = [];
+
+    for (const key of candidateKeys) {
+      const entries = activeLicensesListMap.get(key);
+      if (!entries) continue;
+      for (const entry of entries) {
+        if (seenIds.has(entry.id)) continue;
+        seenIds.add(entry.id);
+        if (this.doesLicenseCoverPost(entry, cargo, puesto)) {
+          matches.push(entry);
+        }
+      }
+    }
+
+    if (matches.length === 0) return null;
+
+    matches.sort((a, b) => {
+      const aPend = a.source === 'Solicitud' && a.status === 'Pendiente' ? 1 : 0;
+      const bPend = b.source === 'Solicitud' && b.status === 'Pendiente' ? 1 : 0;
+      if (aPend !== bPend) return aPend - bPend;
+      const aSiso = a.source === 'SISO' ? 0 : 1;
+      const bSiso = b.source === 'SISO' ? 0 : 1;
+      if (aSiso !== bSiso) return aSiso - bSiso;
+      return b.dateTo.localeCompare(a.dateTo);
+    });
+
+    return matches[0];
+  }
+
+  public getActiveLicensesMap(referenceDate?: string): Map<
+    string,
+    {
+      source: 'Solicitud' | 'SISO';
+      licenseType: string;
+      dateFrom: string;
+      dateTo: string;
+      status: string;
+    }
+  > {
+    const listMap = this.getActiveLicensesListMap(referenceDate);
+    const map = new Map<
+      string,
+      {
+        source: 'Solicitud' | 'SISO';
+        licenseType: string;
+        dateFrom: string;
+        dateTo: string;
+        status: string;
+      }
+    >();
+
+    for (const [key, list] of listMap.entries()) {
+      if (list.length === 0) continue;
+      let best = list[0];
+      for (const item of list) {
+        if (item.dateTo > best.dateTo) {
+          best = item;
+        }
+      }
+      map.set(key, {
+        source: best.source,
+        licenseType: best.licenseType,
+        dateFrom: best.dateFrom,
+        dateTo: best.dateTo,
+        status: best.status,
+      });
     }
 
     return map;
