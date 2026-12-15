@@ -47,12 +47,15 @@ export const SisoImportModule: React.FC = () => {
   const [previewRows, setPreviewRows] = useState<any[]>([]);
   const [previewNewCount, setPreviewNewCount] = useState<number>(0);
   const [previewUpdateCount, setPreviewUpdateCount] = useState<number>(0);
+  const [previewSkippedCount, setPreviewSkippedCount] = useState<number>(0);
+  const [previewCutoffDate, setPreviewCutoffDate] = useState<string>('');
   const [isAnalyzed, setIsAnalyzed] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState<{
     success: boolean;
     created: number;
     updated: number;
+    skipped: number;
     detected: number;
     errors: string[];
   } | null>(null);
@@ -163,11 +166,16 @@ export const SisoImportModule: React.FC = () => {
   };
 
   // Pre-analyze CSV (Validate headers, count duplicates, preview counts)
-  const analyzeCsv = (text: string, fName: string) => {
+  const analyzeCsv = async (text: string, _fName: string) => {
+    if (dataService.getSisoLicenses().length === 0) {
+      await dataService.refreshSisoFromSupabase();
+    }
     const analysis = dataService.analyzeSisoCsv(text);
     setPreviewDetected(analysis.detected);
     setPreviewNewCount(analysis.newCount);
     setPreviewUpdateCount(analysis.updateCount);
+    setPreviewSkippedCount(analysis.skippedCount);
+    setPreviewCutoffDate(analysis.cutoffDate);
     setPreviewErrors(analysis.errors);
     setPreviewWarnings(analysis.warnings);
     setPreviewRows(analysis.previewRows);
@@ -191,6 +199,7 @@ export const SisoImportModule: React.FC = () => {
         success: res.success,
         created: res.created,
         updated: res.updated,
+        skipped: res.skipped,
         detected: res.detected,
         errors: res.errors,
       });
@@ -201,6 +210,7 @@ export const SisoImportModule: React.FC = () => {
         success: false,
         created: 0,
         updated: 0,
+        skipped: 0,
         detected: 0,
         errors: [err.message || 'Error inesperado durante la importación.'],
       });
@@ -219,6 +229,8 @@ export const SisoImportModule: React.FC = () => {
     setPreviewErrors([]);
     setPreviewWarnings([]);
     setPreviewRows([]);
+    setPreviewSkippedCount(0);
+    setPreviewCutoffDate('');
   };
 
   // Filter & Sort SISO Licenses by ID SISO
@@ -393,7 +405,7 @@ export const SisoImportModule: React.FC = () => {
                 <span className="font-mono font-bold text-slate-800">{fileName}</span>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-200/60 text-center font-mono">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200/60 text-center font-mono">
                 <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                   <span className="text-xs text-slate-500 block">Detectados</span>
                   <span className="text-lg font-bold text-slate-900">{previewDetected}</span>
@@ -403,10 +415,23 @@ export const SisoImportModule: React.FC = () => {
                   <span className="text-lg font-bold text-emerald-700">+{previewNewCount}</span>
                 </div>
                 <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                  <span className="text-xs text-blue-600 block">Actualizaciones</span>
+                  <span className="text-xs text-blue-600 block">Actualizaciones (30d)</span>
                   <span className="text-lg font-bold text-blue-700">{previewUpdateCount}</span>
                 </div>
+                <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                  <span className="text-xs text-slate-500 block">Omitidos (&gt;30d / s/cambios)</span>
+                  <span className="text-lg font-bold text-slate-600">{previewSkippedCount}</span>
+                </div>
               </div>
+              {previewCutoffDate && (
+                <div className="text-[11px] text-slate-500 flex items-center gap-1.5 pt-1">
+                  <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>
+                    Se importan todos los registros nuevos y solo se verifican actualizaciones desde el{' '}
+                    <strong className="font-mono text-slate-700">{formatDMY(previewCutoffDate)}</strong> (últimos 30 días).
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Warnings check */}
@@ -440,10 +465,20 @@ export const SisoImportModule: React.FC = () => {
                   ))}
                 </ul>
               </div>
+            ) : previewNewCount === 0 && previewUpdateCount === 0 ? (
+              <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  El padrón ya se encuentra al día: no se detectaron registros nuevos ni cambios en los últimos 30 días.
+                </span>
+              </div>
             ) : (
               <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Columnas validadas correctamente. Registros listos para procesar.</span>
+                <span>
+                  Columnas validadas correctamente. Se procesarán{' '}
+                  <strong>{previewNewCount + previewUpdateCount}</strong> registros ({previewNewCount} nuevos y {previewUpdateCount} actualizaciones de los últimos 30 días).
+                </span>
               </div>
             )}
 
@@ -508,8 +543,9 @@ export const SisoImportModule: React.FC = () => {
                   <span>¡Importación SISO procesada con éxito!</span>
                 </div>
                 <p className="text-xs">
-                  Se incorporaron <strong>{importResult.created}</strong> registros nuevos y se actualizaron{' '}
-                  <strong>{importResult.updated}</strong> licencias existentes.
+                  Se incorporaron <strong>{importResult.created}</strong> registros nuevos, se actualizaron{' '}
+                  <strong>{importResult.updated}</strong> licencias de los últimos 30 días y se omitieron{' '}
+                  <strong>{importResult.skipped}</strong> registros históricos o sin cambios.
                 </p>
               </div>
             )}
@@ -525,7 +561,7 @@ export const SisoImportModule: React.FC = () => {
                 Cancelar / Cargar otros datos
               </button>
 
-              {!importResult && previewErrors.length === 0 && previewDetected > 0 && (
+              {!importResult && previewErrors.length === 0 && (previewNewCount > 0 || previewUpdateCount > 0) && (
                 <button
                   type="button"
                   onClick={handleExecuteImport}
@@ -537,7 +573,9 @@ export const SisoImportModule: React.FC = () => {
                   ) : (
                     <>
                       <Check className="w-4 h-4" />
-                      <span>Confirmar y Ejecutar Importación ({previewDetected} licencias)</span>
+                      <span>
+                        Confirmar y Ejecutar Importación ({previewNewCount + previewUpdateCount} cambios)
+                      </span>
                     </>
                   )}
                 </button>

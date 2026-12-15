@@ -3615,11 +3615,131 @@ class DataService {
     return this.getSisoLicensesByAgent(query);
   }
 
+  private getSiso30DayCutoffYMD(): string {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return formatYMD(d);
+  }
+
+  private isSisoWithin30Days(
+    dates: {
+      desde?: string;
+      hasta?: string;
+      carga?: string;
+      fechaAuditoria?: string;
+    },
+    cutoffYMD: string
+  ): boolean {
+    const candidates = [
+      normalizeSisoDate(dates.hasta || ''),
+      normalizeSisoDate(dates.desde || ''),
+      normalizeSisoDate(dates.carga || ''),
+      normalizeSisoDate(dates.fechaAuditoria || ''),
+    ];
+    return candidates.some((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= cutoffYMD);
+  }
+
+  private buildSisoIndexMaps(): {
+    byId: Map<string, number>;
+    byAgentDates: Map<string, number>;
+  } {
+    const byId = new Map<string, number>();
+    const byAgentDates = new Map<string, number>();
+
+    for (let i = 0; i < this.sisoLicenses.length; i++) {
+      const lic = this.sisoLicenses[i];
+      const idStr = String(lic.id ?? '').trim();
+      if (idStr && !byId.has(idStr)) byId.set(idStr, i);
+
+      const sisoIdStr =
+        lic.siso_id !== undefined && lic.siso_id !== null ? String(lic.siso_id).trim() : '';
+      if (sisoIdStr && !byId.has(sisoIdStr)) byId.set(sisoIdStr, i);
+
+      const emp = String(lic.nroEmpleado || lic.nro_empleado || '').trim();
+      const d = normalizeSisoDate(String(lic.desde || lic.fecha_desde || ''));
+      const h = normalizeSisoDate(String(lic.hasta || lic.fecha_hasta || ''));
+      if (emp && d && h) {
+        const key = `${emp}|${d}|${h}`;
+        if (!byAgentDates.has(key)) byAgentDates.set(key, i);
+      }
+    }
+
+    return { byId, byAgentDates };
+  }
+
+  private hasSisoRecordChanged(existing: SisoLicense, incoming: SisoLicense): boolean {
+    const normStr = (v: unknown) => String(v ?? '').trim();
+    const normUpper = (v: unknown) => String(v ?? '').trim().toUpperCase();
+    const normCod = (v: unknown) => {
+      const raw = String(v ?? '').trim();
+      if (!raw) return '';
+      const parsed = parseInt(raw, 10);
+      return !isNaN(parsed) ? String(parsed) : raw.toUpperCase();
+    };
+    const normDias = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? String(n) : normStr(v);
+    };
+
+    if (normUpper(existing.justifica) !== normUpper(incoming.justifica)) return true;
+    if (
+      normCod(existing.codLicencia ?? existing.cod_licencia) !==
+      normCod(incoming.codLicencia ?? incoming.cod_licencia)
+    ) {
+      return true;
+    }
+    if (
+      normalizeSisoDate(String(existing.desde || existing.fecha_desde || '')) !==
+      normalizeSisoDate(String(incoming.desde || incoming.fecha_desde || ''))
+    ) {
+      return true;
+    }
+    if (
+      normalizeSisoDate(String(existing.hasta || existing.fecha_hasta || '')) !==
+      normalizeSisoDate(String(incoming.hasta || incoming.fecha_hasta || ''))
+    ) {
+      return true;
+    }
+    if (normDias(existing.dias) !== normDias(incoming.dias)) return true;
+    if (normStr(existing.auditor) !== normStr(incoming.auditor)) return true;
+    if (normStr(existing.patologia) !== normStr(incoming.patologia)) return true;
+    if (
+      normalizeSisoDate(String(existing.fechaAuditoria || existing.fecha_auditoria || '')) !==
+      normalizeSisoDate(String(incoming.fechaAuditoria || incoming.fecha_auditoria || ''))
+    ) {
+      return true;
+    }
+    if (
+      normStr(existing.medicoInterviniente ?? existing.medico_interviniente) !==
+      normStr(incoming.medicoInterviniente ?? incoming.medico_interviniente)
+    ) {
+      return true;
+    }
+    if (
+      normStr(
+        existing.matriculaMedicoInterviniente ?? existing.matricula_medico_interviniente
+      ) !==
+      normStr(
+        incoming.matriculaMedicoInterviniente ?? incoming.matricula_medico_interviniente
+      )
+    ) {
+      return true;
+    }
+    if (normUpper(existing.tipo) !== normUpper(incoming.tipo)) return true;
+    if (normStr(existing.nombre) !== normStr(incoming.nombre)) return true;
+    if (normStr(existing.email) !== normStr(incoming.email)) return true;
+    if (normStr(existing.dni) !== normStr(incoming.dni)) return true;
+
+    return false;
+  }
+
   public analyzeSisoCsv(csvText: string): {
     valid: boolean;
     detected: number;
     newCount: number;
     updateCount: number;
+    skippedCount: number;
+    cutoffDate: string;
     errors: string[];
     warnings: string[];
     delimiter: string;
@@ -3637,6 +3757,7 @@ class DataService {
       isExisting: boolean;
     }>;
   } {
+    const cutoffDate = this.getSiso30DayCutoffYMD();
     const { headers, dataRows, delimiter, isHeaderAutoAssigned } = preprocessSisoCsv(csvText);
 
     if (dataRows.length === 0) {
@@ -3645,6 +3766,8 @@ class DataService {
         detected: 0,
         newCount: 0,
         updateCount: 0,
+        skippedCount: 0,
+        cutoffDate,
         errors: ['El archivo o texto no posee registros de datos suficientes para procesar.'],
         warnings: [],
         delimiter: ';',
@@ -3674,6 +3797,8 @@ class DataService {
           detected: 0,
           newCount: 0,
           updateCount: 0,
+          skippedCount: 0,
+          cutoffDate,
           errors,
           warnings,
           delimiter,
@@ -3682,9 +3807,14 @@ class DataService {
       }
     }
 
+    const { byId, byAgentDates } = this.buildSisoIndexMaps();
+    const seenIdsInCsv = new Set<string>();
+    const seenAgentDatesInCsv = new Set<string>();
+
     let detected = 0;
     let newCount = 0;
     let updateCount = 0;
+    let skippedCount = 0;
     const previewRows: Array<{
       id: string;
       nombre: string;
@@ -3713,6 +3843,8 @@ class DataService {
       const nroEmpleado = getField(row, 'NRO EMPLEADO', 'LEGAJO', 'EMPLEADO');
       const dni = getField(row, 'DNI', 'DOCUMENTO').replace(/\D/g, '');
       const nombre = getField(row, 'NOMBRE', 'APELLIDO Y NOMBRE', 'NOMBRE Y APELLIDO', 'AGENTE') || 'Sin Nombre';
+      const email = getField(row, 'EMAIL', 'CORREO', 'MAIL');
+      const rawCarga = getField(row, 'CARGA', 'FECHA CARGA');
       const rawDesde = getField(row, 'DESDE', 'FECHA DESDE', 'INICIO');
       const rawHasta = getField(row, 'HASTA', 'FECHA HASTA', 'FIN');
       const desde = normalizeSisoDate(rawDesde);
@@ -3725,6 +3857,14 @@ class DataService {
 
       detected++;
 
+      const agentDateKey = nroEmpleado.trim() ? `${nroEmpleado.trim()}|${desde}|${hasta}` : '';
+      if (seenIdsInCsv.has(sisoId) || (agentDateKey && seenAgentDatesInCsv.has(agentDateKey))) {
+        skippedCount++;
+        continue;
+      }
+      seenIdsInCsv.add(sisoId);
+      if (agentDateKey) seenAgentDatesInCsv.add(agentDateKey);
+
       const rawDias = getField(row, 'DIAS', 'CANTIDAD DIAS', 'DIAS TOTALES');
       const diasParsed = parseInt(rawDias, 10);
       const dias = !isNaN(diasParsed) && diasParsed > 0 ? diasParsed : calculateDaysBetween(desde, hasta);
@@ -3734,31 +3874,90 @@ class DataService {
         getField(row, 'COD LICENCIA', 'CODIGO LICENCIA', 'CODIGO', 'ARTICULO') ||
         '7000 - PENDIENTE DE AUDITAR MEDICINA LABORAL';
       const tipo = getField(row, 'TIPO', 'TIPO LICENCIA') || 'ENFERMEDAD';
-
-      const isExisting = this.sisoLicenses.some(
-        (lic) => lic.id === sisoId || (lic.nroEmpleado === nroEmpleado && lic.desde === desde && lic.hasta === hasta)
+      const auditor = getField(row, 'AUDITOR', 'MEDICO AUDITOR');
+      const patologia = getField(row, 'PATOLOGIA', 'DIAGNOSTICO', 'CIE10');
+      const rawFechaAuditoria = getField(row, 'FECHA AUDITORIA');
+      const medicoInterviniente = getField(row, 'MEDICO_INTERVINIENTE', 'MEDICO INTERVINIENTE', 'MEDICO');
+      const matriculaMedicoInterviniente = getField(
+        row,
+        'MATRICULA_MEDICO_INTERVINIENTE',
+        'MATRICULA MEDICO INTERVINIENTE',
+        'MATRICULA'
       );
 
-      if (isExisting) {
-        updateCount++;
-      } else {
-        newCount++;
-      }
+      const existingIdx =
+        byId.get(sisoId) ?? (agentDateKey ? byAgentDates.get(agentDateKey) : undefined) ?? -1;
 
-      if (previewRows.length < 15) {
-        previewRows.push({
+      if (existingIdx === -1) {
+        newCount++;
+        if (previewRows.length < 15) {
+          previewRows.push({
+            id: sisoId,
+            nombre,
+            nroEmpleado,
+            dni,
+            tipo,
+            desde,
+            hasta,
+            dias,
+            justifica,
+            codLicencia,
+            isExisting: false,
+          });
+        }
+      } else {
+        const isRecent = this.isSisoWithin30Days(
+          { desde, hasta, carga: rawCarga, fechaAuditoria: rawFechaAuditoria },
+          cutoffDate
+        );
+
+        if (!isRecent) {
+          skippedCount++;
+          continue;
+        }
+
+        const existingItem = this.sisoLicenses[existingIdx];
+        const candidateItem: SisoLicense = {
           id: sisoId,
-          nombre,
           nroEmpleado,
           dni,
+          nombre,
+          email,
           tipo,
-          desde,
-          hasta,
-          dias,
+          carga: rawCarga,
+          desde: rawDesde,
+          hasta: rawHasta,
+          dias: rawDias || String(dias),
           justifica,
           codLicencia,
-          isExisting,
-        });
+          cod_licencia: codLicencia,
+          auditor,
+          patologia,
+          fechaAuditoria: rawFechaAuditoria,
+          medicoInterviniente,
+          matriculaMedicoInterviniente,
+        };
+
+        if (this.hasSisoRecordChanged(existingItem, candidateItem)) {
+          updateCount++;
+          if (previewRows.length < 15) {
+            previewRows.push({
+              id: sisoId,
+              nombre,
+              nroEmpleado,
+              dni,
+              tipo,
+              desde,
+              hasta,
+              dias,
+              justifica,
+              codLicencia,
+              isExisting: true,
+            });
+          }
+        } else {
+          skippedCount++;
+        }
       }
     }
 
@@ -3767,6 +3966,8 @@ class DataService {
       detected,
       newCount,
       updateCount,
+      skippedCount,
+      cutoffDate,
       errors,
       warnings,
       delimiter,
@@ -3783,9 +3984,14 @@ class DataService {
     detected: number;
     created: number;
     updated: number;
+    skipped: number;
     errors: string[];
     importId: string;
   }> {
+    if (this.sisoLicenses.length === 0) {
+      await this.refreshSisoFromSupabase();
+    }
+
     const { headers, dataRows, delimiter } = preprocessSisoCsv(csvText);
 
     if (dataRows.length === 0) {
@@ -3794,18 +4000,26 @@ class DataService {
         detected: 0,
         created: 0,
         updated: 0,
+        skipped: 0,
         errors: ['El archivo CSV está vacío o no contiene filas de datos.'],
         importId: '',
       };
     }
 
+    const cutoffDate = this.getSiso30DayCutoffYMD();
+    const { byId, byAgentDates } = this.buildSisoIndexMaps();
+    const seenIdsInCsv = new Set<string>();
+    const seenAgentDatesInCsv = new Set<string>();
+
     const importId = 'imp-' + Date.now();
     const errors: string[] = [];
     let created = 0;
     let updated = 0;
+    let skipped = 0;
     let detected = 0;
     const newSisoItemsToInsert: SisoLicense[] = [];
     const existingSisoItemsToUpdate: SisoLicense[] = [];
+    const nowIso = new Date().toISOString();
 
     for (let i = 0; i < dataRows.length; i++) {
       const line = dataRows[i];
@@ -3836,6 +4050,14 @@ class DataService {
 
       detected++;
 
+      const agentDateKey = nroEmpleado.trim() ? `${nroEmpleado.trim()}|${desde}|${hasta}` : '';
+      if (seenIdsInCsv.has(sisoId) || (agentDateKey && seenAgentDatesInCsv.has(agentDateKey))) {
+        skipped++;
+        continue;
+      }
+      seenIdsInCsv.add(sisoId);
+      if (agentDateKey) seenAgentDatesInCsv.add(agentDateKey);
+
       const rawDias = getField(row, 'DIAS', 'CANTIDAD DIAS', 'DIAS TOTALES');
       const diasParsed = parseInt(rawDias, 10);
       const dias = !isNaN(diasParsed) && diasParsed > 0 ? diasParsed : calculateDaysBetween(desde, hasta);
@@ -3858,18 +4080,22 @@ class DataService {
       const establecimientosOSector =
         getField(row, 'ESTABLECIMIENTOS O SECTOR', 'ESTABLECIMIENTO', 'SECTOR') || 'CPEM N° 25';
 
-      const existingIdx = this.sisoLicenses.findIndex(
-        (lic) =>
-          String(lic.id) === String(sisoId) ||
-          (lic.siso_id && String(lic.siso_id) === String(sisoId)) ||
-          (nroEmpleado &&
-            String(lic.nroEmpleado || '').trim() === nroEmpleado.trim() &&
-            normalizeSisoDate(String(lic.desde || lic.fecha_desde || '')) === desde &&
-            normalizeSisoDate(String(lic.hasta || lic.fecha_hasta || '')) === hasta)
-      );
+      const existingIdx =
+        byId.get(sisoId) ?? (agentDateKey ? byAgentDates.get(agentDateKey) : undefined) ?? -1;
 
       const existingItem = existingIdx !== -1 ? this.sisoLicenses[existingIdx] : undefined;
-      const nowIso = new Date().toISOString();
+
+      if (existingItem) {
+        const isRecent = this.isSisoWithin30Days(
+          { desde, hasta, carga: rawCarga, fechaAuditoria: rawFechaAuditoria },
+          cutoffDate
+        );
+
+        if (!isRecent) {
+          skipped++;
+          continue;
+        }
+      }
 
       const sisoItem: SisoLicense = {
         siso_id: existingItem?.siso_id ?? (!isNaN(Number(sisoId)) ? Number(sisoId) : sisoId),
@@ -3905,15 +4131,22 @@ class DataService {
         importId,
       };
 
-      if (existingIdx !== -1) {
+      if (existingItem && existingIdx !== -1) {
+        if (!this.hasSisoRecordChanged(existingItem, sisoItem)) {
+          skipped++;
+          continue;
+        }
         this.sisoLicenses[existingIdx] = sisoItem;
         updated++;
         existingSisoItemsToUpdate.push(sisoItem);
       } else {
-        this.sisoLicenses.unshift(sisoItem);
         created++;
         newSisoItemsToInsert.push(sisoItem);
       }
+    }
+
+    if (newSisoItemsToInsert.length > 0) {
+      this.sisoLicenses.unshift(...newSisoItemsToInsert);
     }
 
     const toDbSisoRow = (s: SisoLicense) => {
@@ -4006,7 +4239,7 @@ class DataService {
     const auditEntry: AuditLog = {
       id: 'log-' + Date.now(),
       action: 'IMPORTACION_SISO',
-      reason: `Importación CSV "${fileName}": ${created} nuevos, ${updated} actualizados de ${detected} detectados.`,
+      reason: `Importación CSV "${fileName}": ${created} nuevos, ${updated} actualizados (últ. 30 días), ${skipped} omitidos de ${detected} detectados.`,
       usuario: usuarioEmail,
       timestamp: new Date().toISOString(),
     };
@@ -4020,6 +4253,7 @@ class DataService {
       detected,
       created,
       updated,
+      skipped,
       errors,
       importId,
     };
