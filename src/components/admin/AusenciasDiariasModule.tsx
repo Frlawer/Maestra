@@ -22,10 +22,12 @@ import {
   Printer,
   RotateCcw,
   Search,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
   Agent,
+  AusenciaActor,
   AusenciaModulo,
   AusenciaSlotTipo,
   Cargo,
@@ -45,9 +47,11 @@ import {
   cleanSeccionCode,
   formatAgentNameTitleCase,
   formatCargoCompactCode,
+  getDiaSemanaFromYMD,
   getTurnoShortCode,
 } from '../../utils/horariosUtils';
 import { AgentProfileModal } from './AgentProfileModal';
+import { AusenciasLoaderPanel } from '../AusenciasLoaderPanel';
 
 type DateFilterMode = 'dia' | 'rango';
 type AdminSubView = 'detalle' | 'agrupado';
@@ -143,6 +147,10 @@ export const AusenciasDiariasModule: React.FC = () => {
   const [tipoFilter, setTipoFilter] = useState<TipoFilter>('TODOS');
   const [respaldoFilter, setRespaldoFilter] = useState<RespaldoFilter>('TODOS');
   const [includeAnuladas, setIncludeAnuladas] = useState(false);
+
+  // Marking absences from Admin
+  const [showMarkPanel, setShowMarkPanel] = useState(false);
+  const [markTurnoFilter, setMarkTurnoFilter] = useState('TODOS');
 
   // Modals & notifications
   const [profileModalAgent, setProfileModalAgent] = useState<Agent | null>(null);
@@ -350,8 +358,8 @@ export const AusenciasDiariasModule: React.FC = () => {
 
     setIsSavingEdit(true);
     try {
-      const actorLegajo = currentUser?.email || 'ADMIN';
-      const actorNombre = currentUser?.displayName || 'Administración';
+      const actorLegajo = (currentUser?.email || 'ADMIN').slice(0, 50);
+      const actorNombre = (currentUser?.displayName || 'Administración').slice(0, 200);
       await dataService.editarAusenciaModulo(
         editingAusencia.id,
         {
@@ -518,9 +526,27 @@ export const AusenciasDiariasModule: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              if (!showMarkPanel) {
+                setDateMode('dia');
+              }
+              setShowMarkPanel((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              showMarkPanel
+                ? 'border border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                : 'bg-blue-600 hover:bg-blue-700 text-white'
+            }`}
+          >
+            {showMarkPanel ? <X className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+            <span>{showMarkPanel ? 'Cerrar Carga' : 'Marcar Ausentes'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleCopySummary}
             disabled={groupedByTeacher.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Copy className="w-3.5 h-3.5" />
             <span>Copiar Resumen</span>
@@ -530,7 +556,7 @@ export const AusenciasDiariasModule: React.FC = () => {
             type="button"
             onClick={handleExportCsv}
             disabled={filteredRows.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Exportar CSV</span>
@@ -539,13 +565,112 @@ export const AusenciasDiariasModule: React.FC = () => {
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Imprimir Parte</span>
           </button>
         </div>
       </div>
+
+      {showMarkPanel && (() => {
+        const markDiaSemana = getDiaSemanaFromYMD(fecha);
+        const adminActor: AusenciaActor = {
+          legajo: (currentUser?.email || 'ADMIN').slice(0, 50),
+          fullName: (currentUser?.displayName || 'Administración').slice(0, 200),
+          cargoDescripcion:
+            currentUser?.role === 'superadmin' ? 'Superadmin' : 'Administración',
+        };
+        const setMarkDate = (nextDate: string) => {
+          setDateMode('dia');
+          setFecha(nextDate);
+        };
+        return (
+          <div className="space-y-3">
+            <div className="bg-white rounded-2xl border border-blue-200 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-blue-600" />
+                    <span>Registrar Ausencias (Administración)</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Seleccione curso, agente o cualquier cargo del día para registrar inasistencias directamente desde Administración.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setMarkDate(addDaysYMD(fecha, -1))}
+                      className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                      title="Día anterior"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="date"
+                      value={fecha}
+                      onChange={(e) => e.target.value && setMarkDate(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-mono tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMarkDate(addDaysYMD(fecha, 1))}
+                      className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                      title="Día siguiente"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMarkDate(todayYMD)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        fecha === todayYMD
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      Hoy
+                    </button>
+                  </div>
+
+                  <span className="text-xs font-semibold text-slate-700 px-2 py-1 rounded-lg bg-slate-100 border border-slate-200 tabular-nums">
+                    {markDiaSemana || 'Domingo'} · {formatDMY(fecha)}
+                  </span>
+
+                  <select
+                    value={markTurnoFilter}
+                    onChange={(e) => setMarkTurnoFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-medium text-slate-800"
+                  >
+                    <option value="TODOS">Todos los Turnos</option>
+                    <option value="Mañana">Turno Mañana</option>
+                    <option value="Tarde">Turno Tarde</option>
+                    <option value="Vespertino">Vespertino</option>
+                    <option value="Central">Central</option>
+                    <option value="Extendido">Extendido</option>
+                    <option value="Intermedio">Intermedio</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <AusenciasLoaderPanel
+              fecha={fecha}
+              turnoFilter={markTurnoFilter}
+              actor={adminActor}
+              agents={agents}
+              cargos={cargos}
+              puestos={puestos}
+              ausenciasAll={ausenciasAll}
+              onToast={(type, text) => setToast({ type, text })}
+              accentVariant="admin"
+            />
+          </div>
+        );
+      })()}
 
       {toast && (
         <div
@@ -929,9 +1054,23 @@ export const AusenciasDiariasModule: React.FC = () => {
                             <p className="text-slate-800 mb-1">{aus.observacion}</p>
                           )}
                           <div className="text-[11px] text-slate-500">
-                            Carga: <span className="font-mono">Leg. {aus.registradoPorLegajo}</span> (
-                            {formatAgentNameTitleCase(aus.registradoPorNombre)}) •{' '}
-                            {formatDateTimeDMY(aus.createdAt)}
+                            Carga:{' '}
+                            {aus.registradoPorLegajo &&
+                            !aus.registradoPorLegajo.includes('@') &&
+                            aus.registradoPorLegajo !== 'ADMIN' ? (
+                              <>
+                                <span className="font-mono">Leg. {aus.registradoPorLegajo}</span> (
+                                {formatAgentNameTitleCase(aus.registradoPorNombre)})
+                              </>
+                            ) : (
+                              <>
+                                <span className="font-medium text-slate-700">
+                                  {aus.registradoPorCargo || 'Administración'}
+                                </span>{' '}
+                                ({formatAgentNameTitleCase(aus.registradoPorNombre)})
+                              </>
+                            )}{' '}
+                            • {formatDateTimeDMY(aus.createdAt)}
                           </div>
                           {editsCount > 0 && aus.actualizadoPorLegajo && (
                             <div className="text-[11px] text-amber-700 font-medium">

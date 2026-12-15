@@ -19,6 +19,7 @@ import {
   HistorialEstadoSolicitud,
   PuestoCargo,
   SituacionRevista,
+  AusenciaActor,
   AusenciaModulo,
   AusenciaEditHistoryItem,
   AusenciaSlotTipo,
@@ -4973,12 +4974,16 @@ class DataService {
       agenteAusenteId: string;
       observacion?: string;
     }>,
-    actor: PreceptoriaSession
+    actor: AusenciaActor
   ): Promise<{ createdCount: number; skippedDuplicates: number; records: AusenciaModulo[] }> {
     await this.initialize();
     const nowIso = new Date().toISOString();
     const createdRecords: AusenciaModulo[] = [];
     let skippedDuplicates = 0;
+
+    const actorLegajo = String(actor.legajo || 'ADMIN').trim().slice(0, 50);
+    const actorNombre = String(actor.fullName || 'Administración').trim().slice(0, 200);
+    const actorCargo = String(actor.cargoDescripcion || 'Administración').trim().slice(0, 150);
 
     for (const item of items) {
       const duplicate = this.ausenciasModulos.find(
@@ -5013,10 +5018,10 @@ class DataService {
       const historyEntry: AusenciaEditHistoryItem = {
         id: `ah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         accion: 'CREACION',
-        legajo: actor.legajo,
-        nombre: actor.fullName,
+        legajo: actorLegajo,
+        nombre: actorNombre,
         fechaHora: nowIso,
-        detalle: `Ausencia registrada por ${actor.cargoDescripcion} (${item.moduloLabel})${
+        detalle: `Ausencia registrada por ${actorCargo} (${item.moduloLabel})${
           item.observacion?.trim() ? ` — Obs: ${item.observacion.trim()}` : ''
         }`,
       };
@@ -5042,11 +5047,11 @@ class DataService {
         estado: 'activa',
         registradoPorAgenteId: actor.agenteId,
         registrado_por_agente_id: actor.agente_id || null,
-        registradoPorLegajo: actor.legajo,
-        registradoPorNombre: actor.fullName,
-        registradoPorCargo: actor.cargoDescripcion,
-        actualizadoPorLegajo: actor.legajo,
-        actualizadoPorNombre: actor.fullName,
+        registradoPorLegajo: actorLegajo,
+        registradoPorNombre: actorNombre,
+        registradoPorCargo: actorCargo,
+        actualizadoPorLegajo: actorLegajo,
+        actualizadoPorNombre: actorNombre,
         historialEdiciones: [historyEntry],
         createdAt: nowIso,
         updatedAt: nowIso,

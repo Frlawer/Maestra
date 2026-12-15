@@ -352,12 +352,18 @@ export interface AusenciaModulo {
   updatedAt: string;
 }
 
-export interface PreceptoriaSession {
+export interface AusenciaActor {
+  agenteId?: string;
+  agente_id?: number | null;
+  legajo: string;
+  fullName: string;
+  cargoDescripcion: string;
+}
+
+export interface PreceptoriaSession extends AusenciaActor {
   agenteId: string;
   agente_id?: number;
-  legajo: string;
   dni: string;
-  fullName: string;
   cargoId: string;
   cargoDescripcion: 'Jefe de Preceptores' | 'Subjefe de Preceptores';
   turnoHabitual: string;
