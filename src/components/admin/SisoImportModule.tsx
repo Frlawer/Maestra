@@ -80,47 +80,6 @@ export const SisoImportModule: React.FC = () => {
     return dataService.subscribe(refreshData);
   }, []);
 
-  // Section 22: Template download with exact required original headers separated by semicolon
-  const handleDownloadTemplate = () => {
-    const headers = [
-      'ID',
-      'NRO EMPLEADO',
-      'DNI',
-      'NOMBRE',
-      'EMAIL',
-      'TIPO',
-      'CARGA',
-      'DESDE',
-      'HASTA',
-      'DIAS',
-      'JUSTIFICA',
-      'COD LICENCIA',
-      'FECHA ALTA',
-      'AUDITOR',
-      'PATOLOGIA',
-      'FECHA AUDITORIA',
-      'MEDICO_INTERVINIENTE',
-      'MATRICULA_MEDICO_INTERVINIENTE',
-      'ESTABLECIMIENTOS O SECTOR',
-    ];
-
-    const sampleRows = [
-      '1217795;39254;31020723;RAMIREZ, Andrea Julieta;andrea.julieta.ramirez@gmail.com;ENFERMEDAD;06-10-2026;05-10-2026;07-10-2026;3;SIN AUDITAR;7000 - PENDIENTE DE AUDITAR MEDICINA LABORAL;;;;;;;CPEM N° 25',
-      '1217634;45738;40035304;AgustÍn Maximiliano GUERRA;agusguerra97@gmail.com;ENFERMEDAD;05-10-2026;05-10-2026;06-10-2026;2;SIN AUDITAR;7000 - PENDIENTE DE AUDITAR MEDICINA LABORAL;;;;;;;CPEM N° 25',
-      '1217532;39624;39507139;FERNANDEZ PEREZ, Nahuel Gustavo;docentenahuelf@gmail.com;ENFERMEDAD;05-10-2026;05-10-2026;06-10-2026;2;JUSTIFICADO;4A - CORTO TRATAM.DOCENTE (Cód.RRHH: 2404A);;;;;;;CPEM N° 25',
-    ];
-
-    const csvContent = headers.join(';') + '\n' + sampleRows.join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', 'Plantilla_SISO_CPEM.csv');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
   // Cargar datos de prueba oficiales provistos por la institución
   const handleLoadSampleData = () => {
     const sample = `ID;NRO EMPLEADO;DNI;NOMBRE;EMAIL;TIPO;CARGA;DESDE;HASTA;DIAS;JUSTIFICA;COD LICENCIA;FECHA ALTA;AUDITOR;PATOLOGIA;FECHA AUDITORIA;MEDICO_INTERVINIENTE;MATRICULA_MEDICO_INTERVINIENTE;ESTABLECIMIENTOS O SECTOR.
@@ -283,13 +242,15 @@ export const SisoImportModule: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={handleDownloadTemplate}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold shadow-xs transition-colors self-start sm:self-auto"
+        <a
+          href="https://siso.neuquen.edu.ar/index.php/ingresos/index?export=exportar"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold shadow-xs transition-colors self-start sm:self-auto whitespace-nowrap shrink-0"
         >
           <Download className="w-4 h-4 text-slate-500" />
-          <span>Descargar Plantilla CSV Oficial (;)</span>
-        </button>
+          <span>Descargar Planilla CSV SISO</span>
+        </a>
       </div>
 
       {/* IMPORT WIZARD */}
