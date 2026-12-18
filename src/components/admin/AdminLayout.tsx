@@ -24,7 +24,6 @@ import {
   Cloud,
   Check,
   Users2,
-  Network,
   ClipboardCheck
 } from 'lucide-react';
 import { authService } from '../../services/authService';
@@ -38,7 +37,6 @@ import { ConfiguracionModule } from './ConfiguracionModule';
 import { UsuariosModule } from './UsuariosModule';
 import { SuperadminArchivosModule } from './SuperadminArchivosModule';
 import { AsambleaModule } from './AsambleaModule';
-import { ArticulacionesModule } from './ArticulacionesModule';
 import { HorariosModule } from './HorariosModule';
 import { AusenciasDiariasModule } from './AusenciasDiariasModule';
 
@@ -50,14 +48,13 @@ interface AdminLayoutProps {
 export type AdminTab = 
   | 'dashboard'
   | 'cargos'
-  | 'horarios'
-  | 'ausencias'
-  | 'solicitudes'
   | 'agentes'
+  | 'solicitudes'
   | 'siso'
-  | 'configuracion'
   | 'asamblea'
-  | 'articulaciones'
+  | 'ausencias'
+  | 'horarios'
+  | 'configuracion'
   | 'usuarios'
   | 'archivos';
 
@@ -92,14 +89,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const generalNavItems: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5 shrink-0" /> },
     { id: 'cargos', label: 'Cargos y Puestos', icon: <Briefcase className="w-5 h-5 shrink-0" /> },
-    { id: 'horarios', label: 'Asignar Horarios', icon: <Clock className="w-5 h-5 shrink-0" /> },
-    { id: 'ausencias', label: 'Ausencias Áulicas', icon: <ClipboardCheck className="w-5 h-5 shrink-0" /> },
-    { id: 'solicitudes', label: 'Solicitudes de Licencias', icon: <FileText className="w-5 h-5 shrink-0" /> },
     { id: 'agentes', label: 'Agentes', icon: <Users className="w-5 h-5 shrink-0" /> },
+    { id: 'solicitudes', label: 'Solicitudes de Licencias', icon: <FileText className="w-5 h-5 shrink-0" /> },
     { id: 'siso', label: 'SISO (Carga y Filtros)', icon: <FileSpreadsheet className="w-5 h-5 shrink-0" /> },
-    { id: 'configuracion', label: 'Tipos de Licencias', icon: <Settings className="w-5 h-5 shrink-0" /> },
     { id: 'asamblea', label: 'Asamblea', icon: <Users2 className="w-5 h-5 shrink-0" /> },
-    { id: 'articulaciones', label: 'Articulaciones', icon: <Network className="w-5 h-5 shrink-0" /> },
+    { id: 'ausencias', label: 'Ausencias', icon: <ClipboardCheck className="w-5 h-5 shrink-0" /> },
+    { id: 'horarios', label: 'Asignar Horarios', icon: <Clock className="w-5 h-5 shrink-0" /> },
+    { id: 'configuracion', label: 'Tipos de Licencias', icon: <Settings className="w-5 h-5 shrink-0" /> },
   ];
 
   const superadminNavItems: { id: AdminTab; label: string; icon: React.ReactNode; badge?: string }[] = [
@@ -170,28 +166,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             >
               {isPinned ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
             </button>
-          )}
-        </div>
-
-        {/* User Profile Mini */}
-        <div className={`bg-slate-800/60 border-b border-slate-800 flex items-center transition-all ${
-          isExpanded ? 'p-3.5 gap-3' : 'p-3 justify-center'
-        }`}>
-          <div 
-            className="w-9 h-9 rounded-xl bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm shrink-0"
-            title={`${currentUser?.displayName} (${currentUser?.role})`}
-          >
-            {currentUser?.displayName.charAt(0) || 'A'}
-          </div>
-          {isExpanded && (
-            <div className="min-w-0 flex-1 overflow-hidden animate-fade-in">
-              <span className="font-bold text-xs text-white truncate block">
-                {currentUser?.displayName}
-              </span>
-              <span className="text-[10px] uppercase font-bold text-blue-400 font-mono tracking-wider block truncate">
-                {currentUser?.role}
-              </span>
-            </div>
           )}
         </div>
 
@@ -374,6 +348,28 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               )}
             </button>
           </div>
+
+          {/* Connected User Profile Compact Footer */}
+          <div
+            className={`pt-1.5 border-t border-slate-800/70 w-full flex items-center transition-all ${
+              isExpanded ? 'px-2 gap-2' : 'justify-center'
+            }`}
+            title={`${currentUser?.displayName || 'Usuario'} (${currentUser?.role || 'admin'})`}
+          >
+            <div className="w-6 h-6 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-[11px] shrink-0">
+              {currentUser?.displayName.charAt(0) || 'A'}
+            </div>
+            {isExpanded && (
+              <div className="min-w-0 flex-1 leading-tight">
+                <span className="font-semibold text-[11px] text-slate-200 truncate block">
+                  {currentUser?.displayName}
+                </span>
+                <span className="text-[9px] uppercase font-medium text-blue-400/90 font-mono tracking-wider block truncate">
+                  {currentUser?.role}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -467,6 +463,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               Salir
             </button>
           </div>
+
+          <div className="pt-2 border-t border-slate-800/70 flex items-center gap-2 px-1">
+            <div className="w-6 h-6 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-[11px] shrink-0">
+              {currentUser?.displayName.charAt(0) || 'A'}
+            </div>
+            <div className="min-w-0 leading-tight">
+              <span className="font-semibold text-[11px] text-slate-200 truncate block">
+                {currentUser?.displayName}
+              </span>
+              <span className="text-[9px] uppercase font-mono text-blue-400 truncate block">
+                {currentUser?.role}
+              </span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -556,8 +566,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           {activeTab === 'configuracion' && <ConfiguracionModule />}
 
           {activeTab === 'asamblea' && <AsambleaModule />}
-
-          {activeTab === 'articulaciones' && <ArticulacionesModule />}
 
           {activeTab === 'usuarios' && isSuperadmin && <UsuariosModule />}
 

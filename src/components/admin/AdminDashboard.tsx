@@ -1,22 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Users, 
-  Briefcase, 
-  CalendarCheck, 
-  Clock, 
-  FileSpreadsheet, 
-  FileText, 
-  ArrowRight, 
+import {
+  Users,
+  Briefcase,
+  CalendarCheck,
+  Clock,
+  FileSpreadsheet,
+  ArrowRight,
   AlertCircle,
-  TrendingUp,
-  ShieldCheck,
   CheckCircle2,
-  Calendar,
-  FolderArchive
 } from 'lucide-react';
 import { dataService, formatDMY, formatDateTimeDMY } from '../../services/dataService';
-import { authService } from '../../services/authService';
-import { LicenseRequest, LicenseStatus } from '../../types';
+import { LicenseRequest } from '../../types';
 
 interface AdminDashboardProps {
   onNavigateTab: (tabId: string) => void;
@@ -38,73 +32,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const metrics = dataService.getDashboardMetrics();
   const pendingRequests = dataService.getRequests().filter((r) => r.status === 'Pendiente');
-  const longLicenses = dataService.getLongLicenses();
 
   return (
     <div className="space-y-6">
-      {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-900 to-indigo-900 rounded-2xl text-white p-6 sm:p-7 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-blue-500/30 text-blue-200 text-xs font-semibold uppercase tracking-wider border border-blue-400/30">
-              Panel Administrativo
-            </span>
-            <span className="text-xs text-slate-300 font-mono">
-              Año Escolar 2026
-            </span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-            Sistema de Administración Escolar CPEM
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-xl">
-            Control de planta funcional, asignación de puestos, seguimiento de licencias docentes y procesamiento de registros SISO.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            onClick={() => onNavigateTab('solicitudes')}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md transition-colors flex items-center gap-2"
-          >
-            <Clock className="w-4 h-4" />
-            <span>Revisar Solicitudes ({metrics.pendingRequests})</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Superadmin Special Banner */}
-      {authService.isSuperadmin() && (
-        <div className="bg-gradient-to-r from-purple-950 via-indigo-950 to-slate-900 border border-purple-800/40 rounded-2xl p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center justify-center shrink-0">
-              <FolderArchive className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-purple-300">
-                  Herramienta de Superadmin
-                </span>
-                <span className="px-1.5 py-0.2 rounded bg-purple-500/30 text-purple-200 text-[10px] font-mono">
-                  Auditoría
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Acceso al gestor de archivos de justificación adjuntados por agentes con selección rápida, por fecha y eliminación segura.
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => onNavigateTab('archivos')}
-            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition-all shrink-0 hover:scale-105 flex items-center gap-2 self-start sm:self-auto cursor-pointer"
-          >
-            <FolderArchive className="w-4 h-4" />
-            <span>Gestionar Archivos de Justificación</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Metrics Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
         {/* Card 1: Agentes Activos */}

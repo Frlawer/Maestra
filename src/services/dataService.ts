@@ -25,6 +25,8 @@ import {
   AusenciaSlotTipo,
   PreceptoriaSession,
   RespaldoAusencia,
+  AsambleaEstadoPublicacion,
+  AsambleaPublicacionRecord,
 } from '../types';
 import {
   formatCargoCompactCode,
@@ -386,6 +388,8 @@ class DataService {
   private ausenciasModulos: AusenciaModulo[] = [];
   private ausenciasStorageMode: 'supabase' | 'firestore' = 'supabase';
   private ausenciasFirestoreUnsub: (() => void) | null = null;
+  private asambleaPublicaciones: Map<string, AsambleaPublicacionRecord> = new Map();
+  private asambleaStorageMode: 'supabase' | 'local' = 'supabase';
   private initialized = false;
   private isLoaded = false;
   private loadPromise: Promise<void> | null = null;
@@ -911,6 +915,9 @@ class DataService {
       // 7. Ausencias por módulo (Preceptoría)
       await this.refreshAusenciasFromStore(false);
 
+      // 8. Seguimiento de publicaciones en Asamblea
+      await this.refreshAsambleaPublicacionesFromSupabase(false);
+
       this.isLoaded = true;
       this.notifyListeners();
     } catch (err) {
@@ -1036,6 +1043,9 @@ class DataService {
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'ausencias_modulos' }, () => {
           this.refreshAusenciasFromStore(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'asamblea_publicaciones' }, () => {
+          this.refreshAsambleaPublicacionesFromSupabase(true);
         })
         .subscribe();
     } catch (e) {
@@ -5357,6 +5367,212 @@ class DataService {
       titulo: 'Sin Licencia ni Solicitud',
       detalle: 'No registra licencia en SISO ni solicitud interna para esta fecha.',
     };
+  }
+
+  // ASAMBLEA PUBLICACIONES (SUPABASE + RESPALDO LOCAL PROVISORIO SI FALTA TABLA)
+  private loadAsambleaLocalFallback(): Map<string, AsambleaPublicacionRecord> {
+    const map = new Map<string, AsambleaPublicacionRecord>();
+    if (typeof localStorage === 'undefined') return map;
+    try {
+      const raw = localStorage.getItem('cpem_asamblea_publicaciones_v1');
+      if (!raw) return map;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [key, val] of Object.entries(parsed)) {
+          if (val && typeof val === 'object') {
+            map.set(key, val as AsambleaPublicacionRecord);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage parse error
+    }
+    return map;
+  }
+
+  private saveAsambleaLocalFallback() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const obj: Record<string, AsambleaPublicacionRecord> = {};
+      for (const [k, v] of this.asambleaPublicaciones.entries()) {
+        obj[k] = v;
+      }
+      localStorage.setItem('cpem_asamblea_publicaciones_v1', JSON.stringify(obj));
+    } catch {
+      // Ignore storage quota error
+    }
+  }
+
+  private mapDbAsambleaPublicacion(row: any): AsambleaPublicacionRecord {
+    const numCargoId =
+      row.cargo_id !== undefined && row.cargo_id !== null ? Number(row.cargo_id) : null;
+    return {
+      publicacion_id:
+        row.publicacion_id !== undefined ? Number(row.publicacion_id) : undefined,
+      itemKey: String(row.item_key || ''),
+      cargoId: numCargoId ? `cargo-${numCargoId}` : '',
+      cargo_id: numCargoId,
+      tipoDisponibilidad:
+        row.tipo_disponibilidad === 'LICENCIA_LARGA' ? 'LICENCIA_LARGA' : 'VACANTE',
+      licenciaRef: row.licencia_ref ? String(row.licencia_ref) : undefined,
+      estadoPublicacion: (row.estado_publicacion || 'sin_publicar') as AsambleaEstadoPublicacion,
+      observacionCargo: row.observacion_cargo ? String(row.observacion_cargo) : undefined,
+      observacionVacante: row.observacion_vacante ? String(row.observacion_vacante) : undefined,
+      actualizadoPor: row.actualizado_por ? String(row.actualizado_por) : undefined,
+      createdAt: row.created_at || undefined,
+      updatedAt: row.updated_at || undefined,
+    };
+  }
+
+  public async refreshAsambleaPublicacionesFromSupabase(notify = true): Promise<void> {
+    try {
+      const { data, error } = await this.fetchAllRows(
+        'asamblea_publicaciones',
+        'publicacion_id',
+        false
+      );
+
+      if (!error && data) {
+        this.asambleaStorageMode = 'supabase';
+        const nextMap = new Map<string, AsambleaPublicacionRecord>();
+        for (const row of data) {
+          const mapped = this.mapDbAsambleaPublicacion(row);
+          if (mapped.itemKey) {
+            nextMap.set(mapped.itemKey, mapped);
+          }
+        }
+        this.asambleaPublicaciones = nextMap;
+        if (notify) this.notifyListeners();
+        return;
+      }
+
+      const msg = `${error?.message || ''} ${error?.code || ''}`.toLowerCase();
+      if (
+        msg.includes('pgrst205') ||
+        msg.includes('does not exist') ||
+        msg.includes('schema cache') ||
+        msg.includes('could not find the table')
+      ) {
+        this.asambleaStorageMode = 'local';
+        this.asambleaPublicaciones = this.loadAsambleaLocalFallback();
+        if (notify) this.notifyListeners();
+      } else if (error) {
+        console.warn('Error fetching asamblea_publicaciones:', error.message);
+      }
+    } catch (err) {
+      console.warn('Error refreshing asamblea_publicaciones:', err);
+    }
+  }
+
+  public getAsambleaPublicacionesMap(): Map<string, AsambleaPublicacionRecord> {
+    return this.asambleaPublicaciones;
+  }
+
+  public getAsambleaStorageMode(): 'supabase' | 'local' {
+    return this.asambleaStorageMode;
+  }
+
+  public async saveAsambleaPublicacionState(payload: {
+    itemKey: string;
+    cargoId: string;
+    cargo_id?: number | null;
+    tipoDisponibilidad: 'VACANTE' | 'LICENCIA_LARGA';
+    licenciaRef?: string;
+    estadoPublicacion: AsambleaEstadoPublicacion;
+    observacionCargo?: string;
+    observacionVacante?: string;
+  }): Promise<{ mode: 'supabase' | 'local'; record: AsambleaPublicacionRecord }> {
+    const previous = this.asambleaPublicaciones.get(payload.itemKey);
+    const numCargoId =
+      payload.cargo_id || parseInt(String(payload.cargoId || '').replace(/\D/g, ''), 10) || null;
+    const actorEmail = authService.getCurrentUser()?.email || 'admin@cpem25.edu.ar';
+    const nowIso = new Date().toISOString();
+
+    const optimistic: AsambleaPublicacionRecord = {
+      publicacion_id: previous?.publicacion_id,
+      itemKey: payload.itemKey,
+      cargoId: payload.cargoId,
+      cargo_id: numCargoId,
+      tipoDisponibilidad: payload.tipoDisponibilidad,
+      licenciaRef: payload.licenciaRef,
+      estadoPublicacion: payload.estadoPublicacion,
+      observacionCargo: payload.observacionCargo,
+      observacionVacante: payload.observacionVacante,
+      actualizadoPor: actorEmail,
+      createdAt: previous?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextMap = new Map(this.asambleaPublicaciones);
+    nextMap.set(payload.itemKey, optimistic);
+    this.asambleaPublicaciones = nextMap;
+    this.notifyListeners();
+
+    if (numCargoId && this.asambleaStorageMode === 'supabase') {
+      try {
+        const { data, error } = await supabase
+          .from('asamblea_publicaciones')
+          .upsert(
+            {
+              item_key: payload.itemKey,
+              cargo_id: numCargoId,
+              tipo_disponibilidad: payload.tipoDisponibilidad,
+              licencia_ref: payload.licenciaRef || null,
+              estado_publicacion: payload.estadoPublicacion,
+              observacion_cargo: payload.observacionCargo?.trim() || null,
+              observacion_vacante: payload.observacionVacante?.trim() || null,
+              actualizado_por: actorEmail,
+              updated_at: nowIso,
+            },
+            { onConflict: 'item_key' }
+          )
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          const persisted = this.mapDbAsambleaPublicacion(data);
+          const refreshed = new Map(this.asambleaPublicaciones);
+          refreshed.set(persisted.itemKey, persisted);
+          this.asambleaPublicaciones = refreshed;
+          this.notifyListeners();
+          return { mode: 'supabase', record: persisted };
+        }
+
+        const msg = `${error?.message || ''} ${error?.code || ''}`.toLowerCase();
+        if (
+          msg.includes('pgrst205') ||
+          msg.includes('does not exist') ||
+          msg.includes('schema cache') ||
+          msg.includes('could not find the table')
+        ) {
+          this.asambleaStorageMode = 'local';
+          this.saveAsambleaLocalFallback();
+          this.notifyListeners();
+          return { mode: 'local', record: optimistic };
+        }
+
+        // Revert on authorization or validation error
+        const rollback = new Map(this.asambleaPublicaciones);
+        if (previous) rollback.set(payload.itemKey, previous);
+        else rollback.delete(payload.itemKey);
+        this.asambleaPublicaciones = rollback;
+        this.notifyListeners();
+        throw new Error(error?.message || 'No se pudo guardar el estado de publicación.');
+      } catch (err: any) {
+        if (this.asambleaStorageMode === 'supabase') {
+          const rollback = new Map(this.asambleaPublicaciones);
+          if (previous) rollback.set(payload.itemKey, previous);
+          else rollback.delete(payload.itemKey);
+          this.asambleaPublicaciones = rollback;
+          this.notifyListeners();
+        }
+        throw err;
+      }
+    }
+
+    this.asambleaStorageMode = 'local';
+    this.saveAsambleaLocalFallback();
+    return { mode: 'local', record: optimistic };
   }
 }
 

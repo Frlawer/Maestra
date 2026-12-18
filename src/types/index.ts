@@ -389,3 +389,25 @@ export interface RespaldoAusencia {
   dateTo?: string;
 }
 
+export type AsambleaEstadoPublicacion =
+  | 'sin_publicar'
+  | 'no_publicar'
+  | 'llamado_normal'
+  | 'llamado_publico'
+  | 'dado_baja';
+
+export interface AsambleaPublicacionRecord {
+  publicacion_id?: number;
+  itemKey: string;
+  cargoId: string;
+  cargo_id?: number | null;
+  tipoDisponibilidad: 'VACANTE' | 'LICENCIA_LARGA';
+  licenciaRef?: string;
+  estadoPublicacion: AsambleaEstadoPublicacion;
+  observacionCargo?: string;
+  observacionVacante?: string;
+  actualizadoPor?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
