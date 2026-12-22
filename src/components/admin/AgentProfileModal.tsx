@@ -14,6 +14,7 @@ import { Agent, Cargo, DiaSemana, Horario, Puesto } from '../../types';
 import { dataService, formatDMY } from '../../services/dataService';
 import { authService } from '../../services/authService';
 import { formatCargoCompactCode, getTurnoShortCode } from '../../utils/horariosUtils';
+import { getRequestAdminLabel } from '../../utils/licenseDisplay';
 import { AdminCreateLicenseModal } from './AdminCreateLicenseModal';
 
 const DIAS_CRONOGRAMA: DiaSemana[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -566,7 +567,11 @@ export const AgentProfileModal: React.FC<AgentProfileModalProps> = ({
                   <div key={`${r.id}-${rIdx}`} className="pt-2 first:pt-0 flex items-center justify-between text-xs">
                     <div>
                       <div className="font-semibold text-slate-800">
-                        {r.licenseTypeCode} - {r.licenseTypeName} ({r.id})
+                        {getRequestAdminLabel(
+                          r,
+                          dataService.getLicenseTypeById(r.licenseTypeId)
+                        ).full}{' '}
+                        ({r.id})
                       </div>
                       <div className="text-slate-500 text-[11px]">
                         {formatDMY(r.dateFrom)} al {formatDMY(r.dateTo)} • {r.postDescription}

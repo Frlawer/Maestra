@@ -172,6 +172,22 @@ export interface LicenseType {
   active: boolean;
   activo?: boolean;
   csvIndex?: number;
+  // Nomenclador unificado de Planta Funcional
+  pfTramiteCod?: string;
+  pf_tramite_cod?: string;
+  pfTipotramnro?: string;
+  pf_tipotramnro?: string;
+  pfLeyenda?: string;
+  pf_leyenda?: string;
+  nombreAgente?: string;
+  nombre_agente?: string;
+  habilitadoAgente?: boolean;
+  habilitado_agente?: boolean;
+  esOficialPf?: boolean;
+  es_oficial_pf?: boolean;
+  sisoCodEquivalentes?: string[];
+  siso_cod_equivalentes?: string[];
+  isSyntheticPfSeed?: boolean;
 }
 
 export interface HistorialEstadoSolicitud {
@@ -197,6 +213,10 @@ export interface LicenseRequest {
   licenseTypeId: string;
   licenseTypeCode: string;
   licenseTypeName: string;
+  agentLicenseName?: string;
+  pfTramiteCod?: string;
+  pfTipotramnro?: string;
+  pfLeyenda?: string;
   note?: string;
   detail?: string;
   justificationName?: string;

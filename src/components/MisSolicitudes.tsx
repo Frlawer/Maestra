@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { LicenseRequest, LicenseStatus, Agent, SisoLicense } from '../types';
 import { dataService, calculateDaysBetween, formatDMY } from '../services/dataService';
+import { getRequestAgentLabel } from '../utils/licenseDisplay';
 import { 
   processFileForUpload, 
   uploadFileToDrive, 
@@ -549,7 +550,10 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm sm:text-base text-slate-900">
-                            {req.licenseTypeCode} - {req.licenseTypeName}
+                            {getRequestAgentLabel(
+                              req,
+                              dataService.getLicenseTypeById(req.licenseTypeId)
+                            )}
                           </span>
                           {req.source === 'SISO' && (
                             <span className="text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded">
@@ -844,7 +848,11 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
                 <strong>Solicitud:</strong> {requestToDelete.id}
               </div>
               <div>
-                <strong>Licencia:</strong> {requestToDelete.licenseTypeCode} - {requestToDelete.licenseTypeName}
+                <strong>Licencia:</strong>{' '}
+                {getRequestAgentLabel(
+                  requestToDelete,
+                  dataService.getLicenseTypeById(requestToDelete.licenseTypeId)
+                )}
               </div>
               <div>
                 <strong>Período:</strong> {formatDMY(requestToDelete.dateFrom)} al {formatDMY(requestToDelete.dateTo)}
@@ -925,7 +933,12 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500 font-medium">Licencia:</span>
-                <span className="font-bold text-blue-700">{selectedRequestDetail.licenseTypeCode} - {selectedRequestDetail.licenseTypeName}</span>
+                <span className="font-bold text-blue-700">
+                  {getRequestAgentLabel(
+                    selectedRequestDetail,
+                    dataService.getLicenseTypeById(selectedRequestDetail.licenseTypeId)
+                  )}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500 font-medium">Período:</span>
@@ -1008,7 +1021,12 @@ export const MisSolicitudes: React.FC<MisSolicitudesProps> = ({
             <div className="bg-slate-50 rounded-xl p-3.5 text-xs text-slate-700 space-y-1.5 border border-slate-200">
               <div className="flex justify-between">
                 <span className="text-slate-500">Licencia:</span>
-                <strong className="text-blue-700">{requestToJustify.licenseTypeCode} - {requestToJustify.licenseTypeName}</strong>
+                <strong className="text-blue-700">
+                  {getRequestAgentLabel(
+                    requestToJustify,
+                    dataService.getLicenseTypeById(requestToJustify.licenseTypeId)
+                  )}
+                </strong>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Período:</span>

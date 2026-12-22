@@ -30,6 +30,7 @@ import { Agent, Cargo, LicenseRequest, LicenseStatus, LicenseType, Puesto } from
 import { dataService, calculateDaysBetween, formatDMY, formatDateTimeDMY } from '../../services/dataService';
 import { authService } from '../../services/authService';
 import { getDriveDownloadUrl } from '../../services/googleDriveService';
+import { getAdminLicensePrimaryLabel, getRequestAdminLabel } from '../../utils/licenseDisplay';
 import { AdminCreateLicenseModal } from './AdminCreateLicenseModal';
 
 interface SolicitudesAdminModuleProps {
@@ -524,7 +525,7 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
                 <option value="TODOS">Todas las licencias</option>
                 {licenseTypes.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.code} - {t.name}
+                    {getAdminLicensePrimaryLabel(t)}
                   </option>
                 ))}
               </select>
@@ -667,9 +668,30 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
 
                       {/* Licencia */}
                       <td className="py-2 px-2.5">
-                        <div className="font-semibold text-blue-700 leading-tight">
-                          {req.licenseTypeCode} - {req.licenseTypeName}
-                        </div>
+                        {(() => {
+                          const info = getRequestAdminLabel(
+                            req,
+                            dataService.getLicenseTypeById(req.licenseTypeId)
+                          );
+                          return (
+                            <>
+                              <div
+                                className="font-semibold text-blue-700 leading-tight max-w-[240px]"
+                                title={info.full}
+                              >
+                                <span className="font-mono text-[11px] bg-blue-50 border border-blue-200 px-1 py-0.5 rounded mr-1">
+                                  {info.code || 'S/C'}
+                                </span>
+                                <span className="text-[11px]">{info.legend}</span>
+                              </div>
+                              {info.simpleName && info.simpleName !== info.legend && (
+                                <div className="text-[10px] text-slate-500 truncate max-w-[220px]">
+                                  Agente: {info.simpleName}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                         {req.postDescription && (
                           <div className="text-[10px] text-slate-400 truncate max-w-[180px]" title={req.postDescription}>
                             {req.postDescription}
@@ -831,8 +853,12 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
 
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs space-y-1">
               <div className="font-bold text-slate-800">{statusChangeReq.agentName}</div>
-              <div className="text-slate-500">
-                {statusChangeReq.licenseTypeCode} - {statusChangeReq.licenseTypeName} ({statusChangeReq.id})
+              <div className="text-slate-600">
+                {getRequestAdminLabel(
+                  statusChangeReq,
+                  dataService.getLicenseTypeById(statusChangeReq.licenseTypeId)
+                ).full}{' '}
+                ({statusChangeReq.id})
               </div>
               <div className="text-slate-500 font-mono">
                 Del {formatDMY(statusChangeReq.dateFrom)} al {formatDMY(statusChangeReq.dateTo)}
@@ -1006,7 +1032,12 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
               </div>
               <div>
                 <span className="text-slate-400 block font-medium">Licencia:</span>
-                <span className="font-semibold text-blue-700">{viewingRequest.licenseTypeCode} - {viewingRequest.licenseTypeName}</span>
+                <span className="font-semibold text-blue-700">
+                  {getRequestAdminLabel(
+                    viewingRequest,
+                    dataService.getLicenseTypeById(viewingRequest.licenseTypeId)
+                  ).full}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block font-medium">Período:</span>

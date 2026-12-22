@@ -309,6 +309,7 @@ export const NovedadesPfModule: React.FC<NovedadesPfModuleProps> = ({
       isRelevantStatus: boolean;
       motivoKey: string;
       motivoNameLocal: string;
+      licenseTypeId?: string;
       agente: Agent;
       cargo: Cargo;
       sitRevistaLocal: string;
@@ -365,16 +366,30 @@ export const NovedadesPfModule: React.FC<NovedadesPfModuleProps> = ({
         CONFIRMED_PF_INTERNAL_IDS.materiaNro[matCod] ||
         '';
 
+      const unifiedLt =
+        opts.origen === 'Solicitud'
+          ? dataService.getLicenseTypeById(opts.licenseTypeId)
+          : dataService.findLicenseTypeForSiso(opts.licenciaLabel, opts.motivoNameLocal);
+
       const sisoAutoMotivo =
-        !mm?.tramiteCod && opts.origen === 'SISO'
+        !mm?.tramiteCod && !unifiedLt?.pfTramiteCod && opts.origen === 'SISO'
           ? extractPfMotivoFromSiso(`${opts.licenciaLabel} ${opts.motivoKey}`)
           : null;
+
+      const resolvedTramiteCod =
+        mm?.tramiteCod || unifiedLt?.pfTramiteCod || sisoAutoMotivo?.codigo || '';
+      const resolvedTipoTramNro =
+        mm?.tipotramnro ||
+        unifiedLt?.pfTipotramnro ||
+        sisoAutoMotivo?.tipotramnro ||
+        cfg.tipotramnroDefault ||
+        '3';
 
       const params: PfEnvioParams = {
         nuevo: String(cfg.nuevoDefault ?? 1),
         escnro: cfg.escnro || '466',
         tenro: cfg.tenro || '',
-        tramitecod: mm?.tramiteCod || sisoAutoMotivo?.codigo || '',
+        tramitecod: resolvedTramiteCod,
         tidnro: cfg.tidnroDefault || '1',
         cartramdoc: String(opts.agente.dni || '').replace(/\D/g, ''),
         cartramleg: String(opts.agente.employeeNumber || opts.agente.legajo || '').trim(),
@@ -387,8 +402,7 @@ export const NovedadesPfModule: React.FC<NovedadesPfModuleProps> = ({
         cartramdiaslab: String(dayStats.habiles || ''),
         cartramdiascont: String(dayStats.continuos || ''),
         cartramoblig: mc?.obligacionesDefault || opts.obligacionesRaw || opts.cargo.obligaciones || '',
-        tipotramnro:
-          mm?.tipotramnro || sisoAutoMotivo?.tipotramnro || cfg.tipotramnroDefault || '3',
+        tipotramnro: resolvedTipoTramNro,
         cartramturno: turnoCod,
         turnonro: turnoNro,
         cartramgrado: gradoCod,
@@ -462,7 +476,8 @@ export const NovedadesPfModule: React.FC<NovedadesPfModuleProps> = ({
             licenciaStatus: req.status,
             isRelevantStatus: isRelevantSolicitudStatus(req.status),
             motivoKey,
-            motivoNameLocal: req.licenseTypeName || req.licenseTypeCode,
+            motivoNameLocal: req.pfLeyenda || req.licenseTypeName || req.licenseTypeCode,
+            licenseTypeId: req.licenseTypeId,
             agente: ag,
             cargo: asig.cargo,
             sitRevistaLocal: asig.sitRevista,

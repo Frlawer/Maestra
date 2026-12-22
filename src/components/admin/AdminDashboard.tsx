@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { dataService, formatDMY, formatDateTimeDMY } from '../../services/dataService';
 import { LicenseRequest } from '../../types';
+import { getRequestAdminLabel } from '../../utils/licenseDisplay';
 
 interface AdminDashboardProps {
   onNavigateTab: (tabId: string) => void;
@@ -161,7 +162,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-blue-700 font-semibold">
-                      {req.licenseTypeCode} - {req.licenseTypeName}
+                      {getRequestAdminLabel(
+                        req,
+                        dataService.getLicenseTypeById(req.licenseTypeId)
+                      ).full}
                     </p>
                     <p className="text-[11px] text-slate-500">
                       Período: {formatDMY(req.dateFrom)} al {formatDMY(req.dateTo)} • {req.postDescription}

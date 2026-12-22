@@ -28,6 +28,7 @@ import {
   uploadFileToDrive,
 } from '../../services/googleDriveService';
 import { evaluateLicenseRules } from '../../utils/licenseValidation';
+import { getAdminLicenseCode, getAdminLicensePrimaryLabel } from '../../utils/licenseDisplay';
 
 interface AdminCreateLicenseModalProps {
   isOpen: boolean;
@@ -95,8 +96,13 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
     setAgents(allAgents);
 
     const allTypes = dataService.getAllLicenseTypes();
-    const activeTypes = allTypes.filter((t) => t.active);
-    const availableTypes = activeTypes.length > 0 ? activeTypes : allTypes;
+    const activeTypes = allTypes.filter((t) => t.active !== false);
+    const availableTypes = [...(activeTypes.length > 0 ? activeTypes : allTypes)].sort((a, b) => {
+      if (Boolean(a.habilitadoAgente) !== Boolean(b.habilitadoAgente)) {
+        return a.habilitadoAgente ? -1 : 1;
+      }
+      return getAdminLicenseCode(a).localeCompare(getAdminLicenseCode(b), 'es');
+    });
     setLicenseTypes(availableTypes);
 
     setAgentSearch('');
@@ -326,8 +332,8 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
         dateTo,
         isArticulation,
         licenseTypeId: selectedType.id,
-        licenseTypeCode: selectedType.code,
-        licenseTypeName: selectedType.name,
+        licenseTypeCode: selectedType.pfTramiteCod || selectedType.code,
+        licenseTypeName: selectedType.pfLeyenda || selectedType.name,
         note: motivo.trim() || undefined,
         detail: motivo.trim() || undefined,
         obligations: obligationsFormatted,
@@ -569,8 +575,7 @@ export const AdminCreateLicenseModal: React.FC<AdminCreateLicenseModalProps> = (
               >
                 {licenseTypes.map((type) => (
                   <option key={type.id} value={type.id}>
-                    {type.code ? `${type.code} - ` : ''}
-                    {type.name}
+                    {getAdminLicensePrimaryLabel(type)}
                   </option>
                 ))}
               </select>

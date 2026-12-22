@@ -52,7 +52,16 @@ import {
   CONFIRMED_PF_INTERNAL_IDS,
   matchCargoToPfSeed,
 } from '../utils/pfCargosSeedData';
-import { PF_MOTIVOS_SEED_ROWS } from '../utils/pfMotivosSeedData';
+import {
+  extractPfMotivoFromSiso,
+  PF_MOTIVOS_SEED_ROWS,
+} from '../utils/pfMotivosSeedData';
+import {
+  getAgentLicenseLabel,
+  inferLicenseCategoryFromPf,
+  parsePfNomencladorCsv,
+  ParsedPfNomencladorRow,
+} from '../utils/licenseDisplay';
 
 const PF_MOTIVOS_CATALOGO_ITEMS: PfCatalogoItem[] = PF_MOTIVOS_SEED_ROWS.map((r) => ({
   tipo: 'motivo',
@@ -438,6 +447,19 @@ class DataService {
   private pfMapeosMotivos: Map<string, PfMapeoMotivo> = new Map();
   private pfEnvios: Map<string, PfEnvioRecord> = new Map();
   private pfStorageMode: 'supabase' | 'local' = 'supabase';
+  private pfLicenseColumnsAvailable = true;
+  private pfLicenseMetaOverlay: Record<
+    string,
+    {
+      pfTramiteCod?: string;
+      pfTipotramnro?: string;
+      pfLeyenda?: string;
+      nombreAgente?: string;
+      habilitadoAgente?: boolean;
+      esOficialPf?: boolean;
+      sisoCodEquivalentes?: string[];
+    }
+  > = {};
   private initialized = false;
   private isLoaded = false;
   private loadPromise: Promise<void> | null = null;
@@ -744,14 +766,102 @@ class DataService {
     };
   }
 
+  private loadPfLicenseMetaOverlay() {
+    try {
+      const raw = localStorage.getItem('cpem_pf_license_meta_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          this.pfLicenseMetaOverlay = parsed;
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  private savePfLicenseMetaOverlay(
+    key: string,
+    meta: {
+      pfTramiteCod?: string;
+      pfTipotramnro?: string;
+      pfLeyenda?: string;
+      nombreAgente?: string;
+      habilitadoAgente?: boolean;
+      esOficialPf?: boolean;
+      sisoCodEquivalentes?: string[];
+    }
+  ) {
+    const cleanKey = key.trim().toLowerCase();
+    if (!cleanKey) return;
+    this.pfLicenseMetaOverlay[cleanKey] = {
+      ...(this.pfLicenseMetaOverlay[cleanKey] || {}),
+      ...meta,
+    };
+    try {
+      localStorage.setItem('cpem_pf_license_meta_v1', JSON.stringify(this.pfLicenseMetaOverlay));
+    } catch {
+      // Ignore quota error
+    }
+  }
+
   private mapDbLicenseType(t: any): LicenseType {
     const tipoDiasNorm: 'habiles' | 'continuos' =
       String(t.tipo_dias || '').toLowerCase().includes('contin') ? 'continuos' : 'habiles';
+    const hasDbPfCols =
+      t.habilitado_agente !== undefined ||
+      t.es_oficial_pf !== undefined ||
+      t.pf_tramite_cod !== undefined ||
+      t.nombre_agente !== undefined;
+    if (hasDbPfCols) {
+      this.pfLicenseColumnsAvailable = true;
+    }
+
+    const codeClean = String(t.codigo || '').trim();
+    const idKey = `type-${t.tipo_licencia_id}`;
+    const overlay =
+      this.pfLicenseMetaOverlay[idKey.toLowerCase()] ||
+      this.pfLicenseMetaOverlay[codeClean.toLowerCase()] ||
+      {};
+
+    const pfTramiteCod = String(
+      t.pf_tramite_cod ?? overlay.pfTramiteCod ?? ''
+    ).trim();
+    const pfTipotramnro = String(
+      t.pf_tipotramnro ?? overlay.pfTipotramnro ?? (pfTramiteCod ? '3' : '')
+    ).trim();
+    const pfLeyenda = String(
+      t.pf_leyenda ?? overlay.pfLeyenda ?? ''
+    ).trim();
+    const nombreAgente = String(
+      t.nombre_agente ?? overlay.nombreAgente ?? ''
+    ).trim();
+    const esOficialPf =
+      t.es_oficial_pf !== undefined
+        ? Boolean(t.es_oficial_pf)
+        : overlay.esOficialPf !== undefined
+        ? Boolean(overlay.esOficialPf)
+        : Boolean(pfTramiteCod);
+    const habilitadoAgente =
+      t.habilitado_agente !== undefined
+        ? Boolean(t.habilitado_agente)
+        : overlay.habilitadoAgente !== undefined
+        ? Boolean(overlay.habilitadoAgente)
+        : t.activo !== false;
+    const rawSiso = Array.isArray(t.siso_cod_equivalentes)
+      ? t.siso_cod_equivalentes
+      : Array.isArray(overlay.sisoCodEquivalentes)
+      ? overlay.sisoCodEquivalentes
+      : [];
+    const sisoCodEquivalentes = rawSiso
+      .map((s: any) => String(s || '').trim())
+      .filter(Boolean);
+
     return {
-      id: `type-${t.tipo_licencia_id}`,
+      id: idKey,
       tipo_licencia_id: t.tipo_licencia_id,
-      code: t.codigo || '',
-      codigo: t.codigo || '',
+      code: codeClean,
+      codigo: codeClean,
       name: t.nombre || '',
       nombre: t.nombre || '',
       category: (t.categoria as any) || 'Corta duración',
@@ -774,7 +884,106 @@ class DataService {
       descripccion: t.descripccion || '',
       active: t.activo !== false,
       activo: t.activo !== false,
+      pfTramiteCod: pfTramiteCod || undefined,
+      pf_tramite_cod: pfTramiteCod || undefined,
+      pfTipotramnro: pfTipotramnro || undefined,
+      pf_tipotramnro: pfTipotramnro || undefined,
+      pfLeyenda: pfLeyenda || undefined,
+      pf_leyenda: pfLeyenda || undefined,
+      nombreAgente: nombreAgente || undefined,
+      nombre_agente: nombreAgente || undefined,
+      habilitadoAgente,
+      habilitado_agente: habilitadoAgente,
+      esOficialPf,
+      es_oficial_pf: esOficialPf,
+      sisoCodEquivalentes,
+      siso_cod_equivalentes: sisoCodEquivalentes,
     };
+  }
+
+  private mergePfNomencladorLicenseTypes(dbTypes: LicenseType[]): LicenseType[] {
+    const officialLi = PF_MOTIVOS_SEED_ROWS.filter((r) => r.tipo === 'LI');
+    const officialByCode = new Map(officialLi.map((r) => [r.codigo.toLowerCase(), r]));
+    const matchedCodes = new Set<string>();
+
+    const merged = dbTypes.map((lt) => {
+      const pfKey = String(lt.pfTramiteCod || '').trim().toLowerCase();
+      const codeKey = String(lt.code || '').trim().toLowerCase();
+      const official =
+        (pfKey && officialByCode.get(pfKey)) ||
+        (codeKey && officialByCode.get(codeKey)) ||
+        null;
+      if (official) {
+        matchedCodes.add(official.codigo.toLowerCase());
+        return {
+          ...lt,
+          pfTramiteCod: lt.pfTramiteCod || official.codigo,
+          pf_tramite_cod: lt.pfTramiteCod || official.codigo,
+          pfTipotramnro: lt.pfTipotramnro || official.tipotramnro,
+          pf_tipotramnro: lt.pfTipotramnro || official.tipotramnro,
+          pfLeyenda: lt.pfLeyenda || official.descripcion,
+          pf_leyenda: lt.pfLeyenda || official.descripcion,
+          esOficialPf: true,
+          es_oficial_pf: true,
+        };
+      }
+      return lt;
+    });
+
+    for (const row of officialLi) {
+      const key = row.codigo.toLowerCase();
+      if (matchedCodes.has(key)) continue;
+      const overlay = this.pfLicenseMetaOverlay[key] || {};
+      const nombreAgente = String(overlay.nombreAgente || '').trim();
+      const habilitadoAgente = Boolean(overlay.habilitadoAgente);
+      const sisoCodEquivalentes = Array.isArray(overlay.sisoCodEquivalentes)
+        ? overlay.sisoCodEquivalentes
+        : [];
+      merged.push({
+        id: `pf-li-${row.codigo}`,
+        code: row.codigo,
+        codigo: row.codigo,
+        name: row.descripcion.slice(0, 150),
+        nombre: row.descripcion.slice(0, 150),
+        category: inferLicenseCategoryFromPf(row.descripcion),
+        categoria: inferLicenseCategoryFromPf(row.descripcion),
+        sinLimite: true,
+        sin_limite: true,
+        maxDaysPerYear: null,
+        max_dias_anio: null,
+        diasTotales: null,
+        maxConsecutiveDays: null,
+        max_dias_seguidos: null,
+        diasMensuales: null,
+        tipoDias: 'continuos',
+        maxUsagePerYear: null,
+        requiresJustification: true,
+        requiere_justificacion: true,
+        requiresObligations: false,
+        requiere_obligaciones: false,
+        description: row.descripcion,
+        descripccion: row.descripcion,
+        active: true,
+        activo: true,
+        pfTramiteCod: row.codigo,
+        pf_tramite_cod: row.codigo,
+        pfTipotramnro: row.tipotramnro,
+        pf_tipotramnro: row.tipotramnro,
+        pfLeyenda: row.descripcion,
+        pf_leyenda: row.descripcion,
+        nombreAgente: nombreAgente || undefined,
+        nombre_agente: nombreAgente || undefined,
+        habilitadoAgente,
+        habilitado_agente: habilitadoAgente,
+        esOficialPf: true,
+        es_oficial_pf: true,
+        sisoCodEquivalentes,
+        siso_cod_equivalentes: sisoCodEquivalentes,
+        isSyntheticPfSeed: true,
+      });
+    }
+
+    return merged;
   }
 
   private syncCargosAreaLabels() {
@@ -970,11 +1179,23 @@ class DataService {
         }
       }
 
-      // 5. Tipos de Licencias
+      // 5. Tipos de Licencias (Nomenclador Unificado PF)
+      this.loadPfLicenseMetaOverlay();
       if (typesRes.error) {
         console.error('Error fetching tipos_licencias from Supabase:', typesRes.error.message);
+        this.licenseTypes = this.mergePfNomencladorLicenseTypes([]);
       } else if (typesRes.data) {
-        this.licenseTypes = typesRes.data.map((t: any) => this.mapDbLicenseType(t));
+        const hasDbPfCol = typesRes.data.some(
+          (t: any) =>
+            t &&
+            (t.habilitado_agente !== undefined ||
+              t.es_oficial_pf !== undefined ||
+              t.pf_tramite_cod !== undefined)
+        );
+        this.pfLicenseColumnsAvailable = hasDbPfCol || typesRes.data.length === 0;
+        this.licenseTypes = this.mergePfNomencladorLicenseTypes(
+          typesRes.data.map((t: any) => this.mapDbLicenseType(t))
+        );
       }
 
       // 6. Solicitudes de Licencias
@@ -1230,8 +1451,12 @@ class DataService {
             dateTo: row.fecha_hasta,
             isArticulation: row.articulacion || false,
             licenseTypeId: `type-${row.tipo_licencia_id}`,
-            licenseTypeCode: type?.code || '',
+            licenseTypeCode: type?.pfTramiteCod || type?.code || '',
             licenseTypeName: type?.name || '',
+            agentLicenseName: type ? getAgentLicenseLabel(type) : undefined,
+            pfTramiteCod: type?.pfTramiteCod || undefined,
+            pfTipotramnro: type?.pfTipotramnro || undefined,
+            pfLeyenda: type?.pfLeyenda || undefined,
             note: row.detalle_solicitud || undefined,
             detail: row.detalle_solicitud || undefined,
             cantidadObligaciones: row.obligaciones || 1,
@@ -2815,7 +3040,21 @@ class DataService {
       throw new Error('No se pudo identificar el agente en la base de datos de Supabase.');
     }
 
-    const lt = this.licenseTypes.find((t) => t.id === newReq.licenseTypeId);
+    let lt = this.licenseTypes.find((t) => t.id === newReq.licenseTypeId);
+    if (lt?.isSyntheticPfSeed && !lt.tipo_licencia_id) {
+      lt = await this.createLicenseType({
+        ...lt,
+        id: undefined as any,
+        isSyntheticPfSeed: false,
+      } as Omit<LicenseType, 'id'>);
+      newReq.licenseTypeId = lt.id;
+    }
+    if (lt) {
+      newReq.agentLicenseName = getAgentLicenseLabel(lt);
+      newReq.pfTramiteCod = lt.pfTramiteCod;
+      newReq.pfTipotramnro = lt.pfTipotramnro;
+      newReq.pfLeyenda = lt.pfLeyenda;
+    }
     const typeIdNum = lt?.tipo_licencia_id || parseInt(newReq.licenseTypeId.replace(/\D/g, ''), 10) || 1;
     const obligacionesNum =
       newReq.cantidadObligaciones ||
@@ -4394,13 +4633,72 @@ class DataService {
     };
   }
 
-  // LICENSE TYPES CONFIG
+  // LICENSE TYPES CONFIG (Nomenclador Unificado PF)
+  public arePfLicenseColumnsAvailable(): boolean {
+    return this.pfLicenseColumnsAvailable;
+  }
+
   public getLicenseTypes(): Promise<LicenseType[]> {
-    return Promise.resolve(this.licenseTypes.filter((lt) => lt.active !== false));
+    const visible = this.licenseTypes
+      .filter((lt) => lt.active !== false && lt.habilitadoAgente === true)
+      .sort((a, b) =>
+        getAgentLicenseLabel(a).localeCompare(getAgentLicenseLabel(b), 'es', {
+          sensitivity: 'base',
+        })
+      );
+    return Promise.resolve(visible);
   }
 
   public getAllLicenseTypes(): LicenseType[] {
     return this.licenseTypes;
+  }
+
+  public getLicenseTypeById(id?: string | null): LicenseType | undefined {
+    if (!id) return undefined;
+    return this.licenseTypes.find((lt) => lt.id === id);
+  }
+
+  /**
+   * Busca la licencia oficial unificada correspondiente a una licencia SISO
+   * usando equivalencias configuradas y extracción automática de Cód.RRHH.
+   */
+  public findLicenseTypeForSiso(
+    codLicencia?: string | number | null,
+    tipo?: string | null
+  ): LicenseType | undefined {
+    const raw = String(codLicencia || '').trim();
+    const combined = [raw, String(tipo || '').trim()].filter(Boolean).join(' ');
+    const lowRaw = raw.toLowerCase();
+    const extracted = extractPfMotivoFromSiso(combined);
+    const extractedCode = extracted?.codigo.toLowerCase() || '';
+
+    // 1) Coincidencia explícita en sisoCodEquivalentes
+    if (raw) {
+      const byEquiv = this.licenseTypes.find((lt) =>
+        (lt.sisoCodEquivalentes || []).some((eq) => {
+          const e = eq.trim().toLowerCase();
+          return (
+            e &&
+            (e === lowRaw ||
+              (extractedCode && e === extractedCode) ||
+              lowRaw.includes(e))
+          );
+        })
+      );
+      if (byEquiv) return byEquiv;
+    }
+
+    // 2) Coincidencia directa por pfTramiteCod / code contra el Cód.RRHH extraído
+    if (extractedCode) {
+      const byPf = this.licenseTypes.find(
+        (lt) =>
+          String(lt.pfTramiteCod || '').trim().toLowerCase() === extractedCode ||
+          String(lt.code || '').trim().toLowerCase() === extractedCode
+      );
+      if (byPf) return byPf;
+    }
+
+    return undefined;
   }
 
   public async updateLicenseType(id: string, updates: Partial<LicenseType>): Promise<LicenseType> {
@@ -4408,10 +4706,61 @@ class DataService {
     if (index === -1) throw new Error('Tipo de licencia no encontrado.');
 
     const current = this.licenseTypes[index];
+
+    const mergedMeta = {
+      pfTramiteCod:
+        updates.pfTramiteCod !== undefined ? updates.pfTramiteCod : current.pfTramiteCod,
+      pfTipotramnro:
+        updates.pfTipotramnro !== undefined ? updates.pfTipotramnro : current.pfTipotramnro,
+      pfLeyenda: updates.pfLeyenda !== undefined ? updates.pfLeyenda : current.pfLeyenda,
+      nombreAgente:
+        updates.nombreAgente !== undefined ? updates.nombreAgente : current.nombreAgente,
+      habilitadoAgente:
+        updates.habilitadoAgente !== undefined
+          ? updates.habilitadoAgente
+          : current.habilitadoAgente,
+      esOficialPf:
+        updates.esOficialPf !== undefined ? updates.esOficialPf : current.esOficialPf,
+      sisoCodEquivalentes:
+        updates.sisoCodEquivalentes !== undefined
+          ? updates.sisoCodEquivalentes
+          : current.sisoCodEquivalentes,
+    };
+
+    // Si es una fila oficial PF aún no persistida en tipos_licencias, crearla al editarla
+    if (current.isSyntheticPfSeed && !current.tipo_licencia_id) {
+      const overlayKey = String(current.pfTramiteCod || current.code || current.id);
+      this.savePfLicenseMetaOverlay(overlayKey, mergedMeta);
+      try {
+        const created = await this.createLicenseType({
+          ...current,
+          ...updates,
+          ...mergedMeta,
+          isSyntheticPfSeed: false,
+        });
+        this.licenseTypes[index] = created;
+        this.notifyListeners();
+        return created;
+      } catch (err) {
+        // Si Supabase falla o no tiene permisos aún, mantener cambios en memoria + overlay
+        const updatedLocal: LicenseType = {
+          ...current,
+          ...updates,
+          ...mergedMeta,
+        };
+        this.licenseTypes[index] = updatedLocal;
+        this.notifyListeners();
+        if (!this.pfLicenseColumnsAvailable) {
+          return updatedLocal;
+        }
+        throw err;
+      }
+    }
+
     const numId = current.tipo_licencia_id || parseInt(id.replace(/\D/g, ''), 10);
 
     const sbUpdates: Record<string, any> = {};
-    if (updates.code !== undefined) sbUpdates.codigo = updates.code.trim().slice(0, 20);
+    if (updates.code !== undefined) sbUpdates.codigo = updates.code.trim().slice(0, 30);
     if (updates.name !== undefined) sbUpdates.nombre = updates.name.trim().slice(0, 150);
     if (updates.category !== undefined) sbUpdates.categoria = String(updates.category).slice(0, 50);
     if (updates.sinLimite !== undefined) sbUpdates.sin_limite = updates.sinLimite;
@@ -4438,6 +4787,39 @@ class DataService {
     }
     if (updates.description !== undefined) sbUpdates.descripccion = updates.description;
     if (updates.active !== undefined) sbUpdates.activo = updates.active;
+    if (updates.pfTramiteCod !== undefined) {
+      sbUpdates.pf_tramite_cod = updates.pfTramiteCod ? updates.pfTramiteCod.trim().slice(0, 30) : null;
+    }
+    if (updates.pfTipotramnro !== undefined) {
+      sbUpdates.pf_tipotramnro = updates.pfTipotramnro ? updates.pfTipotramnro.trim().slice(0, 10) : null;
+    }
+    if (updates.pfLeyenda !== undefined) {
+      sbUpdates.pf_leyenda = updates.pfLeyenda ? updates.pfLeyenda.trim() : null;
+    }
+    if (updates.nombreAgente !== undefined) {
+      sbUpdates.nombre_agente = updates.nombreAgente ? updates.nombreAgente.trim().slice(0, 180) : null;
+    }
+    if (updates.habilitadoAgente !== undefined) {
+      sbUpdates.habilitado_agente = Boolean(updates.habilitadoAgente);
+    }
+    if (updates.esOficialPf !== undefined) {
+      sbUpdates.es_oficial_pf = Boolean(updates.esOficialPf);
+    }
+    if (updates.sisoCodEquivalentes !== undefined) {
+      sbUpdates.siso_cod_equivalentes = Array.isArray(updates.sisoCodEquivalentes)
+        ? updates.sisoCodEquivalentes.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+    }
+
+    const PF_DB_COLS = [
+      'pf_tramite_cod',
+      'pf_tipotramnro',
+      'pf_leyenda',
+      'nombre_agente',
+      'habilitado_agente',
+      'es_oficial_pf',
+      'siso_cod_equivalentes',
+    ];
 
     if (numId && !isNaN(numId) && Object.keys(sbUpdates).length > 0) {
       let { data: updatedRow, error } = await supabase
@@ -4447,19 +4829,40 @@ class DataService {
         .select()
         .single();
 
-      if (error && /dias_mensuales|tipo_dias|max_usos_anio/i.test(error.message || '')) {
+      if (
+        error &&
+        /dias_mensuales|tipo_dias|max_usos_anio|pf_tramite_cod|pf_tipotramnro|pf_leyenda|nombre_agente|habilitado_agente|es_oficial_pf|siso_cod_equivalentes/i.test(
+          error.message || ''
+        )
+      ) {
+        if (
+          /pf_tramite_cod|pf_tipotramnro|pf_leyenda|nombre_agente|habilitado_agente|es_oficial_pf|siso_cod_equivalentes/i.test(
+            error.message || ''
+          )
+        ) {
+          this.pfLicenseColumnsAvailable = false;
+          this.savePfLicenseMetaOverlay(current.id, mergedMeta);
+          if (current.code) this.savePfLicenseMetaOverlay(current.code, mergedMeta);
+        }
         const legacyUpdates = { ...sbUpdates };
         delete legacyUpdates.dias_mensuales;
         delete legacyUpdates.tipo_dias;
         delete legacyUpdates.max_usos_anio;
-        const retry = await supabase
-          .from('tipos_licencias')
-          .update(legacyUpdates)
-          .eq('tipo_licencia_id', numId)
-          .select()
-          .single();
-        updatedRow = retry.data;
-        error = retry.error;
+        for (const col of PF_DB_COLS) delete legacyUpdates[col];
+
+        if (Object.keys(legacyUpdates).length > 0) {
+          const retry = await supabase
+            .from('tipos_licencias')
+            .update(legacyUpdates)
+            .eq('tipo_licencia_id', numId)
+            .select()
+            .single();
+          updatedRow = retry.data;
+          error = retry.error;
+        } else {
+          updatedRow = null;
+          error = null;
+        }
       }
 
       if (error) {
@@ -4471,24 +4874,41 @@ class DataService {
           diasMensuales: updates.diasMensuales ?? updatedRow.dias_mensuales ?? this.mapDbLicenseType(updatedRow).diasMensuales,
           tipoDias: updates.tipoDias ?? updatedRow.tipo_dias ?? this.mapDbLicenseType(updatedRow).tipoDias,
           maxUsagePerYear: updates.maxUsagePerYear !== undefined ? updates.maxUsagePerYear : (updatedRow.max_usos_anio ?? current.maxUsagePerYear ?? null),
+          ...mergedMeta,
         };
         this.licenseTypes[index] = mapped;
+        this.requests = this.requests.map((r) =>
+          r.licenseTypeId === mapped.id
+            ? {
+                ...r,
+                licenseTypeCode: mapped.pfTramiteCod || mapped.code || r.licenseTypeCode,
+                agentLicenseName: getAgentLicenseLabel(mapped),
+                pfTramiteCod: mapped.pfTramiteCod,
+                pfTipotramnro: mapped.pfTipotramnro,
+                pfLeyenda: mapped.pfLeyenda,
+              }
+            : r
+        );
         this.notifyListeners();
         return this.licenseTypes[index];
       }
     }
 
-    this.licenseTypes[index] = {
+    const localUpdated: LicenseType = {
       ...current,
       ...updates,
+      ...mergedMeta,
     };
+    this.savePfLicenseMetaOverlay(current.id, mergedMeta);
+    if (current.code) this.savePfLicenseMetaOverlay(current.code, mergedMeta);
+    this.licenseTypes[index] = localUpdated;
     this.notifyListeners();
     return this.licenseTypes[index];
   }
 
   public async createLicenseType(data: Omit<LicenseType, 'id'>): Promise<LicenseType> {
     const fullPayload: Record<string, any> = {
-      codigo: data.code.trim().slice(0, 20),
+      codigo: data.code.trim().slice(0, 30),
       nombre: data.name.trim().slice(0, 150),
       categoria: String(data.category || 'Corta duración').slice(0, 50),
       sin_limite: Boolean(data.sinLimite),
@@ -4501,6 +4921,25 @@ class DataService {
       requiere_obligaciones: data.requiresObligations !== false,
       descripccion: data.description || '',
       activo: data.active !== false,
+      pf_tramite_cod: data.pfTramiteCod ? data.pfTramiteCod.trim().slice(0, 30) : null,
+      pf_tipotramnro: data.pfTipotramnro ? data.pfTipotramnro.trim().slice(0, 10) : null,
+      pf_leyenda: data.pfLeyenda ? data.pfLeyenda.trim() : null,
+      nombre_agente: data.nombreAgente ? data.nombreAgente.trim().slice(0, 180) : null,
+      habilitado_agente: Boolean(data.habilitadoAgente),
+      es_oficial_pf: Boolean(data.esOficialPf),
+      siso_cod_equivalentes: Array.isArray(data.sisoCodEquivalentes)
+        ? data.sisoCodEquivalentes.map((s) => String(s).trim()).filter(Boolean)
+        : [],
+    };
+
+    const metaToOverlay = {
+      pfTramiteCod: data.pfTramiteCod,
+      pfTipotramnro: data.pfTipotramnro,
+      pfLeyenda: data.pfLeyenda,
+      nombreAgente: data.nombreAgente,
+      habilitadoAgente: data.habilitadoAgente,
+      esOficialPf: data.esOficialPf,
+      sisoCodEquivalentes: data.sisoCodEquivalentes,
     };
 
     let { data: insRow, error } = await this.insertWithIdentityFallback(
@@ -4509,11 +4948,31 @@ class DataService {
       fullPayload
     );
 
-    if (error && /dias_mensuales|tipo_dias|max_usos_anio/i.test(error.message || '')) {
+    if (
+      error &&
+      /dias_mensuales|tipo_dias|max_usos_anio|pf_tramite_cod|pf_tipotramnro|pf_leyenda|nombre_agente|habilitado_agente|es_oficial_pf|siso_cod_equivalentes/i.test(
+        error.message || ''
+      )
+    ) {
+      if (
+        /pf_tramite_cod|pf_tipotramnro|pf_leyenda|nombre_agente|habilitado_agente|es_oficial_pf|siso_cod_equivalentes/i.test(
+          error.message || ''
+        )
+      ) {
+        this.pfLicenseColumnsAvailable = false;
+        this.savePfLicenseMetaOverlay(data.code, metaToOverlay);
+      }
       const legacyPayload = { ...fullPayload };
       delete legacyPayload.dias_mensuales;
       delete legacyPayload.tipo_dias;
       delete legacyPayload.max_usos_anio;
+      delete legacyPayload.pf_tramite_cod;
+      delete legacyPayload.pf_tipotramnro;
+      delete legacyPayload.pf_leyenda;
+      delete legacyPayload.nombre_agente;
+      delete legacyPayload.habilitado_agente;
+      delete legacyPayload.es_oficial_pf;
+      delete legacyPayload.siso_cod_equivalentes;
       const retry = await this.insertWithIdentityFallback(
         'tipos_licencias',
         'tipo_licencia_id',
@@ -4527,10 +4986,167 @@ class DataService {
       throw new Error(error?.message || 'Error al crear tipo de licencia en Supabase.');
     }
 
-    const newType = this.mapDbLicenseType(insRow);
-    this.licenseTypes.push(newType);
+    const newType: LicenseType = {
+      ...this.mapDbLicenseType(insRow),
+      ...metaToOverlay,
+      isSyntheticPfSeed: false,
+    };
+    const existingIdx = this.licenseTypes.findIndex(
+      (lt) =>
+        lt.id === newType.id ||
+        (lt.isSyntheticPfSeed &&
+          lt.code.trim().toLowerCase() === newType.code.trim().toLowerCase())
+    );
+    if (existingIdx >= 0) {
+      this.licenseTypes[existingIdx] = newType;
+    } else {
+      this.licenseTypes.push(newType);
+    }
     this.notifyListeners();
     return newType;
+  }
+
+  public previewPfNomencladorCsv(csvText: string): {
+    rows: ParsedPfNomencladorRow[];
+    toCreate: number;
+    toUpdate: number;
+    legacyUnmatched: number;
+  } {
+    const rows = parsePfNomencladorCsv(csvText);
+    const csvCodeSet = new Set(rows.map((r) => r.codigo.toLowerCase()));
+    let toCreate = 0;
+    let toUpdate = 0;
+
+    for (const r of rows) {
+      const match = this.licenseTypes.find(
+        (lt) =>
+          !lt.isSyntheticPfSeed &&
+          (String(lt.pfTramiteCod || '').trim().toLowerCase() === r.codigo.toLowerCase() ||
+            String(lt.code || '').trim().toLowerCase() === r.codigo.toLowerCase())
+      );
+      if (match) toUpdate++;
+      else toCreate++;
+    }
+
+    const legacyUnmatched = this.licenseTypes.filter(
+      (lt) =>
+        !lt.isSyntheticPfSeed &&
+        !csvCodeSet.has(String(lt.pfTramiteCod || '').trim().toLowerCase()) &&
+        !csvCodeSet.has(String(lt.code || '').trim().toLowerCase())
+    ).length;
+
+    return { rows, toCreate, toUpdate, legacyUnmatched };
+  }
+
+  public async importPfNomencladorCsv(csvText: string): Promise<{
+    total: number;
+    added: number;
+    updated: number;
+    legacyKept: number;
+  }> {
+    const preview = this.previewPfNomencladorCsv(csvText);
+    if (preview.rows.length === 0) {
+      throw new Error('No se encontraron filas válidas en el CSV de Planta Funcional.');
+    }
+
+    let added = 0;
+    let updated = 0;
+    const csvCodeSet = new Set(preview.rows.map((r) => r.codigo.toLowerCase()));
+
+    for (const r of preview.rows) {
+      const existing = this.licenseTypes.find(
+        (lt) =>
+          String(lt.pfTramiteCod || '').trim().toLowerCase() === r.codigo.toLowerCase() ||
+          String(lt.code || '').trim().toLowerCase() === r.codigo.toLowerCase()
+      );
+
+      if (existing && !existing.isSyntheticPfSeed) {
+        const patch: Partial<LicenseType> = {
+          pfTramiteCod: r.codigo,
+          pfTipotramnro: r.tipotramnro,
+          pfLeyenda: r.descripcion,
+          esOficialPf: true,
+        };
+        if (r.nombreAgente) patch.nombreAgente = r.nombreAgente;
+        if (r.habilitadoAgente !== undefined) patch.habilitadoAgente = r.habilitadoAgente;
+        if (r.sisoEquivalentes && r.sisoEquivalentes.length > 0) {
+          patch.sisoCodEquivalentes = Array.from(
+            new Set([...(existing.sisoCodEquivalentes || []), ...r.sisoEquivalentes])
+          );
+        }
+        if (r.diasTotales !== undefined) {
+          patch.diasTotales = r.diasTotales;
+          patch.maxDaysPerYear = r.diasTotales;
+          patch.sinLimite = false;
+        }
+        if (r.diasMensuales !== undefined) {
+          patch.diasMensuales = r.diasMensuales;
+        }
+        if (r.tipoDias) patch.tipoDias = r.tipoDias;
+        if (r.requiereJustificacion !== undefined) {
+          patch.requiresJustification = r.requiereJustificacion;
+        }
+        await this.updateLicenseType(existing.id, patch);
+        updated++;
+      } else {
+        await this.createLicenseType({
+          code: r.codigo,
+          name: r.descripcion.slice(0, 150),
+          category: inferLicenseCategoryFromPf(r.descripcion),
+          sinLimite: r.diasTotales === undefined,
+          maxDaysPerYear: r.diasTotales ?? null,
+          diasTotales: r.diasTotales ?? null,
+          diasMensuales: r.diasMensuales ?? null,
+          maxConsecutiveDays: r.diasMensuales ?? null,
+          tipoDias: r.tipoDias || 'continuos',
+          maxUsagePerYear: null,
+          requiresJustification: r.requiereJustificacion ?? true,
+          requiresObligations: false,
+          description: r.descripcion,
+          active: true,
+          pfTramiteCod: r.codigo,
+          pfTipotramnro: r.tipotramnro,
+          pfLeyenda: r.descripcion,
+          nombreAgente: r.nombreAgente || undefined,
+          habilitadoAgente: r.habilitadoAgente ?? false,
+          esOficialPf: true,
+          sisoCodEquivalentes: r.sisoEquivalentes || [],
+        });
+        added++;
+      }
+    }
+
+    // Marcar licencias previas no incluidas como legado (sin borrar nada ni romper FK)
+    let legacyKept = 0;
+    for (const lt of this.licenseTypes) {
+      if (lt.isSyntheticPfSeed) continue;
+      const inCsv =
+        csvCodeSet.has(String(lt.pfTramiteCod || '').trim().toLowerCase()) ||
+        csvCodeSet.has(String(lt.code || '').trim().toLowerCase());
+      if (!inCsv) {
+        legacyKept++;
+        if (lt.esOficialPf) {
+          await this.updateLicenseType(lt.id, { esOficialPf: false });
+        }
+      }
+    }
+
+    await this.refreshFromSupabase();
+    return { total: preview.rows.length, added, updated, legacyKept };
+  }
+
+  public async linkLicenseTypeToPf(
+    id: string,
+    pfCodigo: string,
+    pfTipotramnro: string,
+    pfLeyenda: string
+  ): Promise<LicenseType> {
+    return this.updateLicenseType(id, {
+      pfTramiteCod: pfCodigo.trim(),
+      pfTipotramnro: pfTipotramnro.trim() || '3',
+      pfLeyenda: pfLeyenda.trim(),
+      esOficialPf: true,
+    });
   }
 
   public async importLicenseTypesFromCSV(

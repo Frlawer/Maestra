@@ -27,6 +27,7 @@ import {
 import { SisoLicense, SisoImportHistory } from '../../types';
 import { dataService, formatDMY, formatDateTimeDMY, parseCSVLine, normalizeSisoDate } from '../../services/dataService';
 import { authService } from '../../services/authService';
+import { getAdminLicenseCode, getAdminLicenseLegend } from '../../utils/licenseDisplay';
 
 interface SisoImportModuleProps {
   onOpenNovedadesPf?: (search: string, source: 'SISO' | 'Solicitud') => void;
@@ -515,6 +516,18 @@ export const SisoImportModule: React.FC<SisoImportModuleProps> = ({ onOpenNoveda
                           <td className="p-2 text-center font-bold font-mono">{r.dias}</td>
                           <td className="p-2">
                             <span className="block text-[11px] font-semibold text-slate-800 truncate max-w-xs">{r.codLicencia}</span>
+                            {(() => {
+                              const matched = dataService.findLicenseTypeForSiso(r.codLicencia, r.tipo);
+                              if (!matched) return null;
+                              return (
+                                <span
+                                  className="block text-[10px] text-emerald-700 font-medium truncate max-w-xs"
+                                  title={`${getAdminLicenseCode(matched)} — ${getAdminLicenseLegend(matched)}`}
+                                >
+                                  PF {getAdminLicenseCode(matched)}: {getAdminLicenseLegend(matched)}
+                                </span>
+                              );
+                            })()}
                             <span className="text-[10px] text-slate-500">{r.justifica}</span>
                           </td>
                           <td className="p-2 text-center">
@@ -699,6 +712,18 @@ export const SisoImportModule: React.FC<SisoImportModuleProps> = ({ onOpenNoveda
                       </td>
                       <td className="py-2.5 px-3">
                         <span className="font-semibold text-slate-800 block text-xs">{lic.codLicencia}</span>
+                        {(() => {
+                          const matched = dataService.findLicenseTypeForSiso(lic.codLicencia, lic.tipo);
+                          if (!matched) return null;
+                          return (
+                            <span
+                              className="block text-[10px] text-emerald-700 font-medium max-w-[260px] truncate"
+                              title={`${getAdminLicenseCode(matched)} — ${getAdminLicenseLegend(matched)}`}
+                            >
+                              PF {getAdminLicenseCode(matched)}: {getAdminLicenseLegend(matched)}
+                            </span>
+                          );
+                        })()}
                         <span className="text-[10px] text-slate-500 uppercase">{lic.tipo}</span>
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap font-mono text-slate-700">

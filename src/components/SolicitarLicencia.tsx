@@ -23,6 +23,7 @@ import {
 import { Agent, AssignedPost, LicenseType, LicenseRequest } from '../types';
 import { dataService, calculateDaysBetween, formatYMD, formatDMY, generateLicenseRequestCode } from '../services/dataService';
 import { evaluateLicenseRules } from '../utils/licenseValidation';
+import { getAgentLicenseLabel, getRequestAgentLabel } from '../utils/licenseDisplay';
 import { 
   uploadFileToDrive, 
   FOLDER_FIRMAS_ID,
@@ -88,10 +89,19 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
   useEffect(() => {
     const fetchTypes = () => {
       dataService.getLicenseTypes().then((types) => {
+        setLicenseTypes(types || []);
         if (types && types.length > 0) {
-          setLicenseTypes(types);
-          setSelectedTypeId((prev) => prev || types[0].id);
-          setSelectedType((prev) => prev || types[0]);
+          setSelectedTypeId((prev) =>
+            prev && types.some((t) => t.id === prev) ? prev : types[0].id
+          );
+          setSelectedType((prev) =>
+            prev && types.some((t) => t.id === prev.id)
+              ? types.find((t) => t.id === prev.id) || types[0]
+              : types[0]
+          );
+        } else {
+          setSelectedTypeId('');
+          setSelectedType(null);
         }
       });
     };
@@ -425,7 +435,12 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
             </div>
             <div className="flex justify-between border-b border-slate-200/60 pb-2">
               <span className="text-slate-500 font-medium">Licencia:</span>
-              <span className="font-semibold text-blue-700">{submittedRequest.licenseTypeCode} - {submittedRequest.licenseTypeName}</span>
+              <span className="font-semibold text-blue-700">
+                {getRequestAgentLabel(
+                  submittedRequest,
+                  dataService.getLicenseTypeById(submittedRequest.licenseTypeId)
+                )}
+              </span>
             </div>
             <div className="flex justify-between border-b border-slate-200/60 pb-2">
               <span className="text-slate-500 font-medium">Período:</span>
@@ -804,22 +819,33 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
                 <span>Tipo de licencia <span className="text-red-500">*</span></span>
               </label>
 
-              <select
-                id="licenseTypeSelect"
-                value={selectedTypeId}
-                onChange={(e) => setSelectedTypeId(e.target.value)}
-                className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-800 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-              >
-                {licenseTypes.map((type) => (
-                  <option key={type.id} value={type.id}>
-                    {type.code ? `${type.code} - ` : ''}{type.name} {type.requiresJustification ? '(Requiere comprobante)' : ''}
-                  </option>
-                ))}
-              </select>
+              {licenseTypes.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                  No hay licencias habilitadas para solicitar en este momento. Consulte con Secretaría.
+                </div>
+              ) : (
+                <select
+                  id="licenseTypeSelect"
+                  value={selectedTypeId}
+                  onChange={(e) => setSelectedTypeId(e.target.value)}
+                  className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-800 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                >
+                  {licenseTypes.map((type) => (
+                    <option key={type.id} value={type.id}>
+                      {getAgentLicenseLabel(type)}
+                      {type.requiresJustification ? ' (Requiere comprobante)' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               {selectedType && (
                 <div className="p-3.5 bg-blue-50/50 border border-blue-100 rounded-xl text-xs space-y-1.5 text-slate-700">
-                  <p className="font-medium text-blue-950">{selectedType.description}</p>
+                  {selectedType.description &&
+                    selectedType.description.trim() !==
+                      String(selectedType.pfLeyenda || '').trim() && (
+                      <p className="font-medium text-blue-950">{selectedType.description}</p>
+                    )}
                   <div className="flex flex-wrap gap-2 pt-1">
                     {selectedType.diasTotales ? (
                       <span className="bg-white px-2 py-0.5 rounded border border-slate-200 text-slate-600">
@@ -1114,7 +1140,7 @@ export const SolicitarLicencia: React.FC<SolicitarLicenciaProps> = ({
               </div>
               <div className="flex justify-between border-b border-slate-200/60 pb-1.5">
                 <span className="text-slate-500 font-medium">Tipo de licencia:</span>
-                <span className="font-bold text-blue-700">{selectedType.code} - {selectedType.name}</span>
+                <span className="font-bold text-blue-700">{getAgentLicenseLabel(selectedType)}</span>
               </div>
               <div className="flex justify-between border-b border-slate-200/60 pb-1.5">
                 <span className="text-slate-500 font-medium">Período:</span>
