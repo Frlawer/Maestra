@@ -51,6 +51,8 @@ export interface Cargo {
   seccion: string;      // ej. "Div. A", "1°", "Única"
   seccion_raw?: string;
   descripcion: string;  // ej. "Artes Visuales", "Biología"
+  categoria?: string;   // ej. "DAA6", "DAD6", "DEF2", "DAY2"
+  materia_cod?: string; // ej. "007460111", "746060405", "000004002" (conserva ceros a la izquierda)
   obligaciones?: string;
   area: string;
   area_id?: number | null;
@@ -410,4 +412,125 @@ export interface AsambleaPublicacionRecord {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export type PfCatalogoTipo =
+  | 'tipo_novedad'
+  | 'tipo_doc'
+  | 'sit_revista'
+  | 'motivo'
+  | 'turno'
+  | 'grado'
+  | 'seccion'
+  | 'categoria'
+  | 'materia';
+
+export interface PfConfiguracion {
+  config_id?: number;
+  clave: string;
+  baseUrl: string;
+  escnro: string;
+  tenro: string;
+  nuevoDefault: number;
+  tidnroDefault: string;
+  tipotramnroDefault: string;
+  autoMarcarAlEnviar: boolean;
+  sitRevMap: Record<string, string>;
+  actualizadoPor?: string;
+  updatedAt?: string;
+}
+
+export interface PfCatalogoItem {
+  catalogo_id?: number;
+  tipo: PfCatalogoTipo;
+  nroInterno: string;
+  codigo: string;
+  descripcion: string;
+  meta?: Record<string, any>;
+  activo: boolean;
+}
+
+export interface PfMapeoCargo {
+  mapeo_cargo_id?: number;
+  cargoId: string;
+  cargo_id: number;
+  categoriaCod: string;
+  categoriaNro: string;
+  categoriaDesc?: string;
+  turnoCod: string;
+  turnoNro: string;
+  turnoDesc?: string;
+  gradoCod: string;
+  gradoDesc?: string;
+  seccionCod: string;
+  seccionNro: string;
+  seccionDesc?: string;
+  materiaCod: string;
+  materiaNro: string;
+  materiaDesc?: string;
+  secuenciaOverride?: string;
+  obligacionesDefault?: string;
+  sitRevDefault?: string;
+  actualizadoPor?: string;
+  updatedAt?: string;
+}
+
+export interface PfMapeoMotivo {
+  mapeo_motivo_id?: number;
+  origen: 'Solicitud' | 'SISO';
+  codigoLocal: string;
+  nombreLocal?: string;
+  tramiteCod: string;
+  motivoDesc?: string;
+  tipotramnro: string;
+  actualizadoPor?: string;
+  updatedAt?: string;
+}
+
+export interface PfEnvioParams {
+  nuevo: string;
+  escnro: string;
+  tenro: string;
+  tramitecod: string;
+  tidnro: string;
+  cartramdoc: string;
+  cartramleg: string;
+  cartrammateria: string;
+  cartramfecdesde: string;
+  cartramfechasta: string;
+  cartramsec: string;
+  cartramaniolic: string;
+  cartramdiashab: string;
+  cartramdiaslab: string;
+  cartramdiascont: string;
+  cartramoblig: string;
+  tipotramnro: string;
+  cartramturno: string;
+  turnonro: string;
+  cartramgrado: string;
+  cartramseccion: string;
+  cartramcategoria: string;
+  sitrevnro: string;
+  catnro: string;
+  seccarnro: string;
+  matcarnro: string;
+}
+
+export interface PfEnvioRecord {
+  envio_id?: number;
+  itemKey: string;
+  origen: 'Solicitud' | 'SISO';
+  licenciaRef: string;
+  cargoId: string;
+  cargo_id: number;
+  agenteId?: string;
+  agente_id?: number | null;
+  estado: 'enviada' | 'anulada';
+  urlGenerada?: string;
+  parametrosJson?: Partial<PfEnvioParams>;
+  observacion?: string;
+  enviadoPor?: string;
+  enviadoAt?: string;
+  updatedAt?: string;
+}
+
 

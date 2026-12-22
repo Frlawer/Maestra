@@ -23,9 +23,10 @@ import {
   HelpCircle,
   Download,
   ExternalLink,
-  FilePlus2
+  FilePlus2,
+  Send
 } from 'lucide-react';
-import { LicenseRequest, LicenseStatus, LicenseType } from '../../types';
+import { Agent, Cargo, LicenseRequest, LicenseStatus, LicenseType, Puesto } from '../../types';
 import { dataService, calculateDaysBetween, formatDMY, formatDateTimeDMY } from '../../services/dataService';
 import { authService } from '../../services/authService';
 import { getDriveDownloadUrl } from '../../services/googleDriveService';
@@ -34,14 +35,17 @@ import { AdminCreateLicenseModal } from './AdminCreateLicenseModal';
 interface SolicitudesAdminModuleProps {
   initialSelectedRequest?: LicenseRequest | null;
   onClearInitialSelected?: () => void;
+  onOpenNovedadesPf?: (search: string, source: 'SISO' | 'Solicitud') => void;
 }
 
 export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
   initialSelectedRequest,
   onClearInitialSelected,
+  onOpenNovedadesPf,
 }) => {
   const [requests, setRequests] = useState<LicenseRequest[]>(() => dataService.getRequests());
   const [licenseTypes, setLicenseTypes] = useState<LicenseType[]>(() => dataService.getAllLicenseTypes());
+  const [pfSyncTick, setPfSyncTick] = useState(0);
   const currentUser = authService.getCurrentUser();
   const canManageRequests = authService.isAdminOrSuperadmin();
 
@@ -106,6 +110,7 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
   const refreshRequests = () => {
     setRequests(dataService.getRequests());
     setLicenseTypes(dataService.getAllLicenseTypes());
+    setPfSyncTick((v) => v + 1);
   };
 
   useEffect(() => {
@@ -117,6 +122,38 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
     });
     return unsub;
   }, []);
+
+  const pfLookup = useMemo(() => {
+    const agents = dataService.getAgents();
+    const cargos = dataService.getCargos().filter((c) => c.activo !== false);
+    const puestos = dataService.getPuestos();
+
+    const agentsByLegajo = new Map<string, Agent>();
+    const agentsByDni = new Map<string, Agent>();
+    for (const ag of agents) {
+      const l = String(ag.employeeNumber || ag.legajo || '').trim().toLowerCase();
+      if (l && l !== '0') agentsByLegajo.set(l, ag);
+      const d = String(ag.dni || '').replace(/\D/g, '');
+      if (d && d !== '0') agentsByDni.set(d, ag);
+    }
+
+    const cargoById = new Map<string, Cargo>();
+    for (const c of cargos) cargoById.set(c.id, c);
+
+    const assignmentsByAgentId = new Map<string, Array<{ cargo: Cargo; puesto: Puesto }>>();
+    for (const p of puestos) {
+      const cargo = cargoById.get(p.cargoId);
+      if (!cargo) continue;
+      for (const asig of p.agentesAsignados || []) {
+        if (!asig.agenteId) continue;
+        const list = assignmentsByAgentId.get(asig.agenteId) || [];
+        list.push({ cargo, puesto: p });
+        assignmentsByAgentId.set(asig.agenteId, list);
+      }
+    }
+
+    return { agentsByLegajo, agentsByDni, assignmentsByAgentId };
+  }, [pfSyncTick]);
 
   // Section 17: "Limpiar filtros"
   const handleClearFilters = () => {
@@ -560,13 +597,14 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
                 <th className="py-2.5 px-2 text-center">OBLIG.</th>
                 <th className="py-2.5 px-2.5">ESTADO</th>
                 <th className="py-2.5 px-2 text-center">ADJ.</th>
+                <th className="py-2.5 px-2 text-center">PF</th>
                 <th className="py-2.5 px-3 text-right">ACCIONES</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {filteredRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-400">
+                  <td colSpan={10} className="py-10 text-center text-slate-400">
                     No se encontraron solicitudes con los filtros aplicados.
                   </td>
                 </tr>
@@ -574,6 +612,33 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
                 filteredRequests.map((req) => {
                   const isSelected = selectedIds.includes(req.id);
                   const totalDays = calculateDaysBetween(req.dateFrom, req.dateTo);
+                  const legKey = String(req.employeeNumber || '').trim().toLowerCase();
+                  const dniKey = String(req.agentDni || '').replace(/\D/g, '');
+                  const matchedAgent =
+                    (legKey && legKey !== '0' ? pfLookup.agentsByLegajo.get(legKey) : undefined) ||
+                    (dniKey && dniKey !== '0' ? pfLookup.agentsByDni.get(dniKey) : undefined);
+                  const agentAsigs = matchedAgent
+                    ? pfLookup.assignmentsByAgentId.get(matchedAgent.id) || []
+                    : [];
+                  const matchingCargoIds = Array.from(
+                    new Set(
+                      agentAsigs
+                        .filter((a) =>
+                          dataService.doesLicenseCoverPost(
+                            { postsSelection: req.postsSelection },
+                            a.cargo,
+                            a.puesto
+                          )
+                        )
+                        .map((a) => a.cargo.cargo_id || 0)
+                        .filter((id) => id > 0)
+                    )
+                  );
+                  const pfSummary = dataService.getPfLicenseSummary(
+                    'Solicitud',
+                    req.id,
+                    matchingCargoIds
+                  );
 
                   return (
                     <tr
@@ -667,6 +732,33 @@ export const SolicitudesAdminModule: React.FC<SolicitudesAdminModuleProps> = ({
                           >
                             <Paperclip className="w-3 h-3" />
                             <span>Ver</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-300 text-xs">-</span>
+                        )}
+                      </td>
+
+                      {/* Planta Funcional */}
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        {pfSummary.total > 0 && onOpenNovedadesPf ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenNovedadesPf(req.id, 'Solicitud')}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono tabular-nums transition-colors ${
+                              pfSummary.sent === pfSummary.total
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                : pfSummary.sent > 0
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
+                            }`}
+                            title={`Ver y enviar ${pfSummary.total} cargo(s) a Planta Funcional (${pfSummary.sent}/${pfSummary.total} enviados)`}
+                          >
+                            {pfSummary.sent === pfSummary.total ? (
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <Send className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>{pfSummary.sent}/{pfSummary.total}</span>
                           </button>
                         ) : (
                           <span className="text-slate-300 text-xs">-</span>

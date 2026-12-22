@@ -1,0 +1,387 @@
+Código,Descripción,Tipo
+1,Altas Definitivas.,AL
+100,Designación docente Interino.,AL
+101,ALDG - Designación Titular o Aux. Servicio,AL
+102,ALDG - Reincorporación,AL
+103,ALDG - Traslado Jurisdiccional,AL
+104,ALDG - Traslado Interj. Definitivo,AL
+105,ALDG - Permuta Jurisdiccional,AL
+106,ALDG - Traslado Disciplinario,AL
+107,ALDG - Reubicación,AL
+108,ALDG - Permuta Interjuridiccional,AL
+110,Inherentes al cargo sin sueldo - Ley l661.,AL
+1101,Jubilación Ordinaria.,CE
+1101a,Jubilacion Ordinaria Secuencia 1600 - Cbio. De Func. Perm. Rs. 33/23,CE
+1102,Jubilación por Invalidez.,CE
+1102a,Jubilacion por Invalidez Secuencia 1600 -Cbio. De Func. Perm. Rs. 33/23,CE
+1103,Retiro Voluntario (Dcto. /91).,CE
+1104,Razones Particulares.,CE
+1105,Retiro Voluntario Ley 2025.,CE
+1106,Jubilación anticipada Ley 2025 Art.3º.,CE
+1107,Jubilación voluntaria Ley 2025 Art.7º.,CE
+1108,Jubilación por edad avanzada.,CE
+111,Interino a término - Rs Nº 2077/16,AL
+112,Alta Doc.Nivel Medio Reubicación Diseño Curricular Res. 692/23,AL
+1200,Por determinación CPE.,CE
+1200x,Cese CT Ley 2890,CE
+1200z,Cese AL 408 - Res. 888/21,CE
+1201,Cesantía.,CE
+1201a,Cesantía Secuencia 1600 - Cbio. De Func. Perm. Rs. 33/23,CE
+1202,Exoneración.,CE
+1203,Limitación de Servicios.,CE
+1205,Jubilación de Oficio.,CE
+1206,Fallecimiento.,CE
+1206a,Fallecimiento Secuencia 1600 - Cbio. De Func. Perm. Rs. 33/23,CE
+1207,Finalización de Incompatibilidad.,CE
+1208,Finalización de Cuatrimestre.,CE
+1209,Término de Designación en Planta Temporaria.,CE
+1210,Cese Principe Consorte (OFA-5).,CE
+1212,Cierre de Organismo.,CE
+1213,Cierre de Curso/ Baja del Cargo,CE
+1214,"Anulación, Cambio de Asignatura.",CE
+1215,Baja de Suplente por reintegro del titular - interino - suplente.,CE
+1215a,"Baja del suplente-AL 402-, por reintegro del Tit.-Int.- Suplente",CE
+1215B,Baja de Suplentes en cargos Directivos,CE
+1216,Baja de Interino por designación del titular.,CE
+1217,Cese Docente y no docente por finalización de contrato (EMETA).,CE
+1218,Cese Docente Artística - Res. 2094/92- concepto menor a muy bueno.,CE
+1220,Baja por carga erronea,CE
+1221,Baja por cambio de Categoría Escalafonaria .,CE
+1222,En disponibilidad con sueldo.,CE
+1223,Definitivo por situación especial.,CE
+1224.,Disponible sin sueldo - Art. 20º Estatuto Docente,CE
+1225a,Por poseer otro cargo en igual Nivel-Ley 1633,CE
+1225b,Por no reunir los requisitos de Título -Ley 1633,CE
+1225c,Por no contar 1 año residencia (reserva) -Ley 1633,CE
+1225d,Doc.con continuidad condicionada (S/Tit)-Ley 1633,CE
+1225e,Cese de docentes que no solicitan la continuidad -Ley 1633,CE
+1226,Baja definitiva por finalización Disponibilidad C/sueldo.,CE
+1227,Finalización Disponibilidad S/sueldo.,CE
+1228,Aplic. Art 3º Dto 2637/91 (Doc. que acceden a un cargo Tit. y tenía otro cont.),CE
+1229,Finalización de designación en Jefatura Departamento.,CE
+1230,Cese docente de I.F.D. por aplicación Art. 20 y 22 del Reglamento oficial interino (Resolución 341/84).,CE
+1231,Cese en cargo Directivo por aplicación Res 1061/88,CE
+1232,Aplicación del Decreto 565/93.,CE
+1233,Cambio de situación de revista de suplente a interino.,CE
+1234,Por Orden o Sentencia Judicial,CE
+1235,Cese de funciones del Personal docente en Secretaría,CE
+1236,Finalización curso de especialización.,CE
+1237,Cese por aplicación de trámite de AL 403,CE
+1238,Por licencia vencida del reemplazado.,CE
+1239,BAJA POR DESIG. EN PTA.PTE.,CE
+1240,Baja del suplente de Est. Privados,CE
+1241,Cese Director Interino Suplente Res.1623/01,CE
+1242,Baja por ascenso de jerarquìa,CE
+1243,Cese de Suplente por Vacante Reservada - Dto.632/91,CE
+1245,Cese suplente Sit. Especial Decreto Nº735/10,CE
+1301,Traslado Disciplinario.,CE
+1302,Traslados Interjurisdiccional Definitivo.,CE
+1303,Traslado Jurisdiccional Definitivo.,CE
+1304,Permuta Jurisdiccional.,CE
+1305,Permuta Interjurisdiccional.,CE
+1306,Reubicación fuera del CPE,CE
+1307,Reubicación dentro del C.P.E,CE
+1600,Baja Docentes p/reasignación Cambio de Funciones Permanente Rs. 33/23,CE
+1601,BAJA DE MENSUALIZADOS,CE
+1602,Finalización de Contrato Administrativo a término,CE
+1603,Rescinción Contrato Administrativo,CE
+1611,REUBICACION MENSUALIZADOS,CE
+1621,BAJA POR CAMBIO DE CAT. ESCALAFONARIA-MENSUALIZADOS,CE
+1631,Cese de Mensualizado por finalizacion de contrato,CE
+2,Altas Transitorias.,AL
+201JP,Jurado Popular-Carga Pública-Articulo 225 Constitución Provincial - Art. 201 Cód,LI
+203,ALDG - Adscripción,AL
+205,ALDG - Ubicación Transitoria,AL
+206,ALDG - Traslado Interj. Transitorio,AL
+207,ALDG - Cambio de Funciones,AL
+208,"Cambio de turno cargos de Enseñanza Media, Tec. y Sup.",AL
+209,Reasignación de Grado y Sección,AL
+210,ALDG - Incompatibilidad Autorizada,AL
+2100a,Artículo 1º - Resolución Nº 52-2020 - COVID-19,SE
+2100b,Artículo 7º - Resolución Nº 52-2020 - COVID-19,SE
+2100c,Artículo 8º - Resolución Nº 52-2020 - COVID-19,SE
+21016,Docente- Por designación Jefatura de Departamento Materias afines - Dto. 1016.,LI
+21028,Licencia por Adopción hasta 6 años de Edad - Ley 3358 - Art 4º - Inc a),LI
+21029,Licencia por Adopción entre 6 y 10 años de Edad - Ley 3358 - Art 4º - Inc b),LI
+2102a,CPE- Comisión inherente a la función (10 días max).,SE
+21030,Licencia Adopción Adolescente entre 10 y 18 años de Edad - Ley 3358 - Art 4º -,LI
+21031,Extensión Licencia Adopción Múltiple - Ley 3358 - Art 4º - Inc d),LI
+21032,Licencia Adopción con Discapacidad o Enfermedad Crónica - Ley 3358- Art 4º - Inc,LI
+21033,Licencia Adopcion Coadoptante - Ley 3358 - Artículo 4º - Inciso h),LI
+21034,Extensión Licencia Adopcion Coadoptante dentro del año - Ley 3358 art 4º inc h.,LI
+21035,Licencia Pareja Parental en caso de Fallecimiento Adoptante - Ley 3358,LI
+21036,Licencia Adopción Período de Vinculación - Ley 3358,LI
+21039,Docente- Para ocupar cargo como asesor docente o de gestión administrativa.,LI
+2104,Docente- Traslado Interjurisdiccional Provisorio.,SE
+2105,CPE- Presunto abandono de cargo.,SE
+2106,CPE- Falta Injustificada.,SE
+2107,CPE- Adhesión a Medida de Fuerza - Por Día -,SE
+2107a,CPE- Descuento de horas por retiro sin justificar (Razones part.).,SE
+2108a,Docente - Lic. en Cargo base p/asumir transitoriamente en cargo de Secret,SE
+2109,CPE- Falta de Puntualidad Injustificada menor a 60 min.,SE
+2109c,CPE-Cambio de funciones transit. personal de riesgo COVID19,LI
+211,Relevo de funciones para Prof. de Ed. Física embarazadas.,AL
+2110,CPE- Falta de puntualidad injustificada mayor a 60 min.,SE
+2111,Docente- Reserva de puesto.,SE
+2111a,Docente- Reserva de cargo en secretaría,SE
+2111c,EPCAPP- Por aplicación art. 111 inc.d - Suspensión leve hasta 5 días.,SE
+2111d,EPCAPP- Por aplicación art. 111 inc.d - Suspensión grave hasta 30 días.,LI
+2113a,EPCAPP- Separación preventiva por sumario CON prestación de serv. hasta 30 días.,SE
+2113b,EPCAPP- Separación preventiva por sumario SIN prestación de serv. hasta 30 días.,SE
+2113c,EPCAPP- Separación preventiva por sumario CON prestación de serv. hasta 90 díaS.,SE
+2114,Docente- Justificación de inasistencias sin sueldo para interinos y suplentes.,SE
+2116,CPE- Reducción horaria por razones de salud,SE
+2116a,Docente- Afect. de tareas con concent. en otro cargo y Reduc. Horaria,SE
+2116b,Docente- Afect. de tareas con concent. horaria en otro establecimiento,SE
+2116c,CPE- Afectación inherente a la función.,SE
+2117,Docente - Descuento de días por licencia/ franquicia no autorizada.,SE
+212,Reasignación en Secretaria (Inicial y Primaria).,AL
+2120,"Docente- Cambio de Turno cargos de Enseñanza Media, Tec. y Sup.",SE
+2121,Docente- Descuento de día x falta injustificada a reunión de personal.,SE
+2123,Docente- Desc. de día por Adhesión a Jornada Institucional de Protesta Gremial,SE
+21237,Docente- Licencia por designación Jefatura Educación Física (Dto.1237/91).,LI
+2123d,EPCAPP- Separación Preventiva por sumario SIN prestación de serv. hasta 90 días,SE
+2124,Docente- Descuento por Falta injustificada a Jornada Instituc. de 4 hs.reloj,SE
+2125,Docente- Descuento por Falta injustificada a Jornada Instituc. de 2 hs.reloj,SE
+2126,Docente- Descuento por Falta injustificada a Actividad Institucional Prog.,SE
+2127,EPCAPP - Franco compensatorio,SE
+2128,Docente- Lic. por Jornada Inst. especial obligatoria c/suspensión de actividades,SE
+2129,CPE- Medida Cautelar por Orden Judicial,SE
+213,Cambio de turno - CCT Ley 2890,AL
+2130,CPE- Licencia para el donante de Organos -Ley 24193 (Res. 726/01),SE
+2131,Docente- Cambio de Tareas por complicación de embarazo,SE
+2132,Docente- Separación preventiva durante tramitación de sumario s/sueldo,SE
+21324,Licencia Decreto 1324/2017,LI
+2133,Docente- Separación preventiva durante tramitación de sumario c/sueldo,SE
+21399,Licencia por designación como Coordinador de Àrea,LI
+21405,CPE- Licencia Especial deportiva con Goce de Haberes.,LI
+2149,Suspensión Preventiva por Privación de Libertad-Dcto 2772/92,SE
+21553,Docente- Licencia x desig. en cargos electivos c/ Funcionarios y/o Asesores.,LI
+21735,Situación Especial Decreto Nº735/10,SE
+21811,Docente- Licencia x designación como miembro J. Clasificación -Ley 1811.,LI
+2190,EPCAPP- Franco Compensatorio - capacitador interno - Dcto. 1990/02,SE
+21913,CPE- Licencia Gremial c/sueldo - Ley 1913.,LI
+21914,CPE- Licencia Gremial LSS - Ley 1913 C/Recupero.,LI
+21915,CPE- No cómputo de inasistencia por asistencia a Congresos y Plenarios.,LI
+21916,CPE- Licencia Gremial LSS -Ley 1913,LI
+21946,EPCAPP- Por designación Decreto N° 1946/96 - LSS,LI
+2194J,EPCAPP- Por designación Decreto 1946/96(Jef.Dpto)- LSS,LI
+2238a,"Licencia no gestante, conyuge, conviviente o acopañante - Ley 3358 -Art.3º Inc.a",LI
+223a1,Licencia por Nacimiento - Ley 3358 - Art.3º Inciso a),LI
+2252,EPCAPP- licencia anual,LI
+2252f,Licencia anual devengada en categoría superior fuera de CCT,LI
+2252g,EPCAPP- Días de viaje por uso de licencia anual.,LI
+2258b,Nacimiento Pretérmino - Ley 3358 - Ley 3358 - Artículo 3º - Inciso b),LI
+2261,EPCAPP- Licencia por enfermedad (corto tratamiento),LI
+2261a,EPCAPP- Licencia por enfermedad corto tratamiento EXCED. SIN SUELDO,LI
+2261c,EPCAPP- Licencia enfermedad corto tratamiento No Justificados Sin Sueldo,LI
+2261d,Prolongación Tratamiento de la Salud - Corto tratamiento - Ley 2890 Título II.,LI
+2262,EPCAPP-Licencia por enfermedad (largo tratamiento),LI
+2262a,EPCAPP- Prolongación de Licencia por largo tratamiento (3er año al 50%),LI
+2262c,Prolongación Largo Tratamiento - Ley 2890 - Titulo II - 5.3.1.b,LI
+2263,EPCAPP- Adecuacion de Tareas Transitorias,SE
+2263a,EPCAPP- Adecuacion de Tareas Permanentes,SE
+2268,EPCAPP- Licencia por enfermedad en Abandono de tratamiento S/S,LI
+2273h,Nacmiento Prematuro - Gestación Superior a 32 semanas - Ley 3358 - Artículo 3º -,LI
+2273i,Nacmiento Prematuro - Gestación Inferior a 32 semanas-Ley 3358 - Artículo 3º - I,LI
+2273j,Parto Múltiple a termino - Ley 3358-Ley 3358 - Artículo 3º - Inciso c),LI
+2273k,Parto Múltiple Pretérmino - Ley 3358 - Ley 3358 - Artículo 3º - Inciso c),LI
+2273L,Parto Múltiple Prematuro - Gestación Superior a 32 semanas-Ley 3358 - Artículo 3,LI
+2273m,Parto Múltiple Prematuro - Gestación Inferior a 32 semanas-Ley 3358 - Artículo 3,LI
+2273n,Licencia por Embarazo de Alto Riesgo - Ley 3358 art 5º,LI
+2273o,Licencia por Interrupción de Embarazo - Ley 3358 art 6º,LI
+2273p,Nacimiento con malformaciones congénitas certificadas por autoridad médica para,LI
+2275,EPCAPP- Franquicia por lactancia,LI
+2275a,Licencia por período de Franquicia para atención del Lactante Ley 3358 art8º,LI
+2275b,Licencia por Franquicia para la atención del Lactante en Guarda Legal Ley 3358,LI
+2276a,Licencia Franquicia Adaptación Escolar Hijo/a - Ley 3358,LI
+2276b,Licencia por Franquicia por acto Escolar del/la hijo/a - Ley 2276b,LI
+2277A,"EPCAPP- Lic. p/asumir cargos electivos o polit. en orden Nac, Prov. o Munic. LSS",LI
+2278A,EPCAPP - Licencia por matrimonio del agente,LI
+2278B,EPCAPP-Lic. por matrimonio de hijos del agente,LI
+2278C,EPCAPP-Lic. por nacimiento hijos del agente varón,LI
+2278D,EPCAPP-Licencia por fallecimiento conyugue o parientes consanguineos de 1er. gdo,LI
+2278E,EPCAPP - Lic. por fallecimiento de parientes afines consang. 2º grado,LI
+2278F,EPCAPP- Licencia por enfermedad Integrante del grupo fliar.,LI
+2278g,EPCAPP- Lic. por enfermedad Integ. del grupo fliar. Exced. Desc. Lic. anual,LI
+2278h,EPCAPP- Licencia por enfermedad integ. del grupo fliar. Exced. sin sueldo,LI
+2278i,Lic.Responsabe/co-responsable con el difunto de hijos menores-Ley,LI
+2278j,EPCAPP- Licencia por enfermedad Integ. del grupo fliar. No Justif. sin sueldo,LI
+2278k,EPCAPP- Licencia por Fallecimiento de hermanos,LI
+2278l,Lic Días de Viaje- mas de 400km - por Fallecimiento Familiar - Ley 2890 - Cap.5.,LI
+2278m,Lic Días de Viaje- mas de 400km - por Fallecimiento Familiar - Afines 1º y 2º gr,LI
+2278p,Licencia persona no gestante - Sin Goce de Haberes (75 días) - Ley 3358 - Artícu,LI
+2278q,Licencia no gestante / Pretérmino - Prematuro - 80 días - Ley 3358-Ley 3358 - Ar,LI
+2278t,Licencia no gestante / Multiple a Término - 60 días - Ley 3358 - inciso c),LI
+2278w,Licencia no gestante/Multiple a Pretérmino/Prematuro-Ley 3358 - Artículo 3 - Inc,LI
+2278z,Licencia por Nacimiento Transferida al No Gestante - Ley 3358Ley 3358 - Artículo,LI
+2278z1,Licencia No Gestante para uso dentro del año de vida del/la Hijo/a-Art 3 - Inc f,LI
+2278z2,Licencia Tecnicas Reproducción Asistida-Acomp. Cónyuge o Conviviente - Ley 3358,LI
+2278z3,Nacimiento con malformaciones congénitas certificadas por autoridad médica para,LI
+2279,EPCAPP- Licencia por asuntos particulares especiales s/sueldo,LI
+2279a,EPCAPP- Licencia por razones de fuerza mayor o familiares sin sueldo,LI
+2280,EPCAPP - Licencia extraordinaria por razones particulares,LI
+2281,EPCAPP - Licencia para rendir exámen-Capacitación sin auspicio oficial,LI
+2281a,EPCAPP- Licencia para rendir exámen - Capacitación con auspicio oficial,LI
+2282,EPCAPP- Permiso para asistir a clases o cursos prácticos,LI
+2283,EPCAPP- Licencia p/ realizar estudios o act. cultural (Sin auspicio oficial),LI
+2284,EPCAPP- Licencia p/ realizar estudios o act. cultural (con auspicio oficial),LI
+22911,CPE- Permiso Gremial - por día - Ley 1913.,LI
+22912,"CPE- No cómputo de inasist. x días de viaje, por asistir a Congresos y Plenarios",LI
+22913,CPE- Licencia x integrar lista oficializada - Ley 1913 -,LI
+22914,CPE- Licencia Gremial para apoderados de listas oficializadas - Ley 1913 -,LI
+22915,CPE- Franquicia gremial - por hora - Ley 1913 -,LI
+2296a,EPCAPP- Inasistencia sin encuadre - descuenta licencia anual,LI
+2296b,EPCAPP- Inasistencia sin encuadre - descuento de haberes,LI
+2302,Ley 2302 - Niño y adolescente,SE
+2306L,Docente- Por estudio con sueldo.,LI
+2309b,Docente- Por integrar Junta Electoral Docente,LI
+23114,"Docente- Justif.Aus.Supl. (Matr,Adop,Don,Fallec y Nac.hijo varón)Med,Tec,Sup,Esp",LI
+23117,Docente- Lic. x aplicación Ley l66l p/ designación en cargo jerárq.- Dcto.3174,LI
+23180,Lic. CS para desemp. funciones como aut. Asoc. Mutual - Ley 3180,LI
+2318a,Lic. SS para desemp. funciones como aut. Asoc. Mutual - Ley 3180,LI
+2323,"Docente- Lic. p/ cursos de perfec. y becas sin ausp.of, autor. por Rs con sueldo",LI
+23493,Docente- Licencia para ocupar cargos en Puestos de Capacitación LSS,LI
+2354c,"Docente- Suspensión hasta cinco días sin sueldo, con resolución.",LI
+2354d,"CPE-Suspensión desde 6 hasta 90 días sin sueldo, con resolución.",LI
+2354e,Docente- Postergación de Ascenso.,LI
+2354f,Docente- Retrogradación de Jerarquía.,LI
+2358b,Nacimiento Pretérmino - Ley 3358 - Ley 3358 - Artículo 3º - Inciso b),LI
+2367a,CPE- Licencia p/ precandidato tit. lista oficializada- sin sueldo- Dcto.1367/93,LI
+2367b,CPE- Licencia p/ candidato tit. lista oficializada- con sueldo- Dcto.1367/93,LI
+2388,Año Nuevo Mapuche 23/24 de Junio,LI
+23951,Docente- Lic. x desig.en cargo no direct.mayor jerarq. dentro del mismo Esc. LSS,LI
+23952,Docente- Lic.x desig.como personal directivo sup.c/Cargo u Horas cát. c/Lic.1661,LI
+23953,Docente- Lic.x desig. p/ocupar cargos de Prosecretarios o Secretarios x Sup. LSS,LI
+23954,Docente- Lic.x desig. como Asesor Pedagógico o Aux. de Asesor Pedagógico. LSS,LI
+23955,Docente-Lic.x desig.en cargo no direct.de mayor jerarq.c/1 cargo o 12 hs = Est.,LI
+23956,Docente- Lic.x desig. en cargo de Prosec.o Secretario con 1 cargo o 12 hs-LSS,LI
+23957,Docente- Lic.x ocupar cargo de Jefe de Area I.F.D. - Res.1019/92- LSS,LI
+24029,Licencia por Adopción entre 6 y 10 años de Edad - Ley 3358 - Art 4º - Inc b),LI
+2403,Docente- Licencia anual.,LI
+24030,Licencia Adopción Adolescente entre 10 y 18 años de Edad - Ley 3358 - Art 4º -,LI
+24031,Extensión Licencia Adopción Múltiple - Ley 3358 - Art 4º - Inc d),LI
+24032,Licencia Adopción con Discapacidad o Enfermedad Crónica - Ley 3358- Art 4º - Inc,LI
+24033,Licencia Adopcion Coadoptante - Ley 3358 - Artículo 4º - Inciso h),LI
+24034,Extensión Licencia Adopcion Coadoptante dentro del año - Ley 3358 art 4º inc h.,LI
+24035,Licencia Pareja Parental en caso de Fallecimiento Adoptante - Ley 3358,LI
+2403a,Docente- Licencia anual previo a la Jubilación,LI
+2404a,Docente- Licencia por Enfermedad (Corto tratamiento),LI
+2404b,Docente- Licencia por Enfermedad (Largo tratamiento).,LI
+2404e,Docente- Licencia por Familiar enfermo.,LI
+2406a,Docente- Licencia por Ejercicio en cargo de representación política. LSS,LI
+2406c,Docente- Para por estudio sin auspicio oficial.,LI
+2406d,Docente- Licencia por razones particulares. LSS,LI
+2406e,Docente- Licencia x razones de estudio - LSS,LI
+2406f,Docente- Licencia p/ realizar estudios en el país o en el extranjero c/ Ausp. Of,LI
+2406h,Docente- Licencia por Actividades deportivas no rentables.,LI
+2406i,Docente- Licencia x ausentarse del país acompañando a su cónyuge - LSS,LI
+2408a,Docente- Licencia x nacimiento de hijos del agente varón.,LI
+2408c,Docente- Licencia x Fenómenos meteorológicos y causas de fuerza mayor.,LI
+2408d,Docente- Falta justificada por Razones particulares.,LI
+2408e,Docente- Permiso x Donación de sangre.,LI
+2408g,Docente- Lic. p/integrar mesas examinadoras en turnos oficiales de exámenes.,LI
+2408p,Licencia persona no gestante - Sin Goce de Haberes (75 días) - Ley 3358 - Artícu,LI
+2408q,Licencia no gestante / Multiple a Término - 60 días - Ley 3358 - inciso c,LI
+2408r,Licencia no gestante/Multiple a Pretérmino/Prematuro-Ley 3358 - Artículo 3 - Inc,LI
+2409c,Docente- Cambio de funciones.,LI
+2413b,EPCAPP- Franquicia x Donación de sangre,LI
+2434a,Licencia por Adopción hasta 6 años de Edad - Ley 3358 - Art 4º - Inc a),LI
+2438a,"Licencia no gestante, conyuge, conviviente o acopañante - Ley 3358 -Art.3º Inc.a",LI
+243a1,Licencia por Nacimiento - Ley 3358 - Art.3º inc.a),LI
+243a2,Parto Múltiple a termino - Ley 3358-Ley 3358 - Artículo 3º - Inciso c),LI
+243c1,Parto Múltiple Pretérmino - Ley 3358 - Ley 3358 - Artículo 3º - Inciso c),LI
+243c2,Parto Múltiple Prematuro - Gestación Superior a 32 semanas-Ley 3358 - Artículo 3,LI
+243c3,Parto Múltiple Prematuro - Gestación Inferior a 32 semanas-Ley 3358 - Artículo 3,LI
+243cz,Licencia por Nacimiento Transferida al No Gestante - Ley 3358Ley 3358 - Artículo,LI
+243d1,Nacimiento con malformaciones congénitas certificadas por autoridad médica para,LI
+243d2,Nacimiento con malformaciones congénitas certificadas por autoridad médica para,LI
+244a1,Docente- Licencia x Enfermedad (Corto tratamiento) LSS,LI
+244b1,Docente- Prolongación de Licencia por largo tratamiento (3er año al 50%),LI
+244c1,CPE- Prolongación del accidente de trabajo a partir del tercer año (50% Sueldo).,LI
+244d5,Licencia por interrupción de embarazo o alumbramiento sin vida - Res. 1103/19,LI
+244e1,Docente- Licencia x atención de familiar enfermo. LSS,LI
+244e2,Ampliación Llicencia por atención de familiar enfermo (crónica/grave/postración),LI
+24553,Docente- Licencia por aplicación Dto. 553/00. LSS,LI
+24557,CPE- Licencia x Accidente de trabajo - Ley 24557.,LI
+24558,CPE- Licencia por Enfermedad Profesional,LI
+246e1,Docente- Prorroga segundo año de la licencia 6 e). LSS,LI
+246g1,Docente- Licencia x Matrimonio del agente.,LI
+246g2,Docente- Licencia x Matrimonio de los hijos del agente.,LI
+2473f,Licencia por Interrupción de Embarazo - Ley 3358 art 6º,LI
+2475,Licencia por período de Franquicia para atención del Lactante Ley 3358 art8º,LI
+2475b,Licencia por Franquicia para la atención del Lactante en Guarda Legal Ley 3358,LI
+2478z2,Licencia Tecnicas Reproducción Asistida-Acomp. Cónyuge o Conviviente - Ley 3358,LI
+248b1,Docente- Licencia x Fallecimiento de cónyuge o pariente consanguíneo de 1º grado,LI
+248b2,Docente- Licencia por fallecimiento de Hermanos.,LI
+248b3,Docente- Licencia x Fallecimiento de parientes afines de 2º grado.,LI
+248z1,Licencia No Gestante para uso dentro del año de vida del/la Hijo/a-Art 3 - Inc f,LI
+249c1,Docente- Cambio de funciones permanente.,LI
+249c2,Docente- Cambio de Funciones devenido de un Accidente de Trabajo,LI
+249c3,Docente- Cambio de Funciones devenido de una Enfermedad Profesional.,LI
+258b1,Nacmiento Prematuro - Gestación Superior a 32 semanas - Ley 3358 - Artículo 3º -,LI
+258b2,Nacmiento Prematuro - Gestación Inferior a 32 semanas-Ley 3358 - Artículo 3º - I,LI
+258b3,Licencia no gestante / Pretérmino - Prematuro - 80 días - Ley 3358-Ley 3358 - Ar,LI
+26017,Licencia Gremial sin Goce de Haberes autorizadas con Norma Legal,LI
+26103,Docente- Relevo de funciones para Prof. de Ed. Física embarazadas.,LI
+26107,Docente- Justificación de inasistencias para perfec. docente Rs. 039/93,LI
+26108,Docente- No comp. de inasist.p/ Prof.de Ed.Fís.a/c alumnos en camp.-Rs.830/93,LI
+26109,Docente- Lic. p/doc. embarazadas c/riesgo de contraer rubeola y/o sit. epidémica,LI
+26110,Docente- Lic. p/ docentes que tramitan traslado Interj. definitivo-Rs 548/94.LSS,LI
+26111,CPE- Justificación Inasistencia para agentes que sean requeridos x Defensa Civil,LI
+26112,Docente- Justificación Inasist. p/docentes acomp.en Viajes Educativos-Rs 2126/89,LI
+26114,Docente- Licencia para la realización Residencia-Rs.2197/99- Rs.1498/05,LI
+26115,"Docente- Justif. inasist.p/doc.afectados particip. Prog.Encuentro y Juegos Rec,",LI
+26116,CPE- No cómputo de inasistencias para Consejeros Escolares-Rs. 1320/04,LI
+26117,Docente- Licencia p/docentes afectados a horas de Tiempo Institucional,LI
+26305,Licencia por Embarazo de Alto Riesgo - Ley 3358 art 5º,LI
+26703,Cambio de Tareas o destino agentes embarazadas CEPI- Res. 703/22,LI
+26751,Docente- Lic. x designación en cargo docente no dependiente del CPE. LSS,LI
+26752,Docente- Licencia x designación en horas cátedra de nivel terciario. LSS,LI
+26754,Docente- Lic. x designación en horas cátedra que superan las 24 Hs - LSS,LI
+2826,CPE- Compensación p/pte de mesa convoc.por la Just. Elect.Nac/Prov.-Dcto 2108/99,LI
+2839,CPE- Licencia por Festividad judía,LI
+3,Toma de Posesión.,AL
+301,Designación Titular o Aux. de Servicio,TP
+302,Reincorporación,TP
+303,Traslado jurisdiccional,TP
+304,Traslado interjurisdiccional definitivo.,TP
+305,Permuta jurisdiccional,TP
+306,Traslado disciplinario,TP
+307,Reubicación,TP
+308,Permuta interjurisdiccional,TP
+309,Traslado interjurisdiccional transitorio,TP
+310,Ubicación transitoria,TP
+311,"Reintegro luego de Licencia o Sit. Especial c/sueldo del Titular, Interino o Suplente.",TP
+312,Adscripción,TP
+313,Cambio de funciones,TP
+313p,Alta docentes p/reasignación Cambio de Funciones Permanentes Res. 33/23,TP
+314,Incompatibilidad autorizada,TP
+315,Comisión de Servicios,TP
+316,Designación Interino de Adulto - Ley 1429,TP
+319,Reintegro luego de Licencia con 50 % de Sueldo.,TP
+320,Reintegro luego de una Licencia sin Sueldo.,TP
+320a,Reintegro despues de Alta Dto.1946,TP
+321,Reintegro luego de una Licencia con Sueldo en Cargo u Horas Incompatibles.,TP
+322,Designación en Jefatura de Departamento,TP
+3230,SE convocado por M.Salud-Emergencia Sanitaria Ley 3230-D.1114/20,SE
+324,Reintegro de Licencia Política -Dcto 553/00,TP
+3288,Ley 3288 - Decreto Nº 822/2021,SE
+340080,Licencia trabajador de reemplazo temporario - Ley 3400 - Art.80º,LI
+34054e,Licencia para asistir a turnos medicos - Ley 3400 - Art.54º,LI
+34054f,"Ley 3400, Titulo III, Cap. 5°, Art. 54°-inciso f)",LI
+34054h,Relevo de funciones para Guardavidas Gestantes - Ley 3400 - Art.54,LI
+401,Designación docente suplente (cuando el docente reemplazado está con licencia con sueldo).,AL
+402,Designación docente suplente (cuando el docente reemplazado está con licencia sin sueldo).,AL
+403,"De aplicación p/docentes con Lic., que cesan por reintegro del Tit., Int. o Supl",AL
+404,Suplente a término - Rs Nº 2077/16,AL
+405,Alta Doc. Suplente Nivel Medio - Diseño Curricular Res.692/23,AL
+407,Desig. Supl. Aux. de Servicios,AL
+408,Prórroga Desig. Reemplazo - Res. 888/21,AL
+501,Alta por aplicacion cese automático,AL
+502,Alta de suplente por Vacante Reservada - Dto.632/91,AL
+503,Alta suplente Sit. Especial Decreto Nº735/10,AL
+601,Designación de Mensualizado,AL
+602,Alta Contratos Administrativos a término,AL
+91,Cese Vol. por TLV,CE
+9989,Aplicación Ley 3102,CE

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   FileSpreadsheet, 
   Upload, 
@@ -21,15 +21,21 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Send
 } from 'lucide-react';
 import { SisoLicense, SisoImportHistory } from '../../types';
 import { dataService, formatDMY, formatDateTimeDMY, parseCSVLine, normalizeSisoDate } from '../../services/dataService';
 import { authService } from '../../services/authService';
 
-export const SisoImportModule: React.FC = () => {
+interface SisoImportModuleProps {
+  onOpenNovedadesPf?: (search: string, source: 'SISO' | 'Solicitud') => void;
+}
+
+export const SisoImportModule: React.FC<SisoImportModuleProps> = ({ onOpenNovedadesPf }) => {
   const [sisoLicenses, setSisoLicenses] = useState<SisoLicense[]>(() => dataService.getSisoLicenses());
   const [importHistory, setImportHistory] = useState<SisoImportHistory[]>(() => dataService.getSisoImports());
+  const [pfSyncTick, setPfSyncTick] = useState(0);
   const currentUser = authService.getCurrentUser();
 
   // Mode: 'file' | 'paste'
@@ -70,6 +76,7 @@ export const SisoImportModule: React.FC = () => {
   const refreshData = () => {
     setSisoLicenses([...dataService.getSisoLicenses()]);
     setImportHistory([...dataService.getSisoImports()]);
+    setPfSyncTick((v) => v + 1);
   };
 
   useEffect(() => {
@@ -79,6 +86,41 @@ export const SisoImportModule: React.FC = () => {
     }
     return dataService.subscribe(refreshData);
   }, []);
+
+  const pfCargoLookup = useMemo(() => {
+    const agents = dataService.getAgents();
+    const cargos = dataService.getCargos().filter((c) => c.activo !== false);
+    const puestos = dataService.getPuestos();
+
+    const cargoNumById = new Map<string, number>();
+    for (const c of cargos) {
+      if (c.cargo_id && c.cargo_id > 0) cargoNumById.set(c.id, c.cargo_id);
+    }
+
+    const cargoIdsByAgentId = new Map<string, Set<number>>();
+    for (const p of puestos) {
+      const numId = cargoNumById.get(p.cargoId);
+      if (!numId) continue;
+      for (const asig of p.agentesAsignados || []) {
+        if (!asig.agenteId) continue;
+        const set = cargoIdsByAgentId.get(asig.agenteId) || new Set<number>();
+        set.add(numId);
+        cargoIdsByAgentId.set(asig.agenteId, set);
+      }
+    }
+
+    const byLegajo = new Map<string, number[]>();
+    const byDni = new Map<string, number[]>();
+    for (const ag of agents) {
+      const ids = Array.from(cargoIdsByAgentId.get(ag.id) || []);
+      if (ids.length === 0) continue;
+      const leg = String(ag.employeeNumber || ag.legajo || '').trim().toLowerCase();
+      if (leg && leg !== '0') byLegajo.set(leg, ids);
+      const dni = String(ag.dni || '').replace(/\D/g, '');
+      if (dni && dni !== '0') byDni.set(dni, ids);
+    }
+    return { byLegajo, byDni };
+  }, [pfSyncTick]);
 
   // Cargar datos de prueba oficiales provistos por la institución
   const handleLoadSampleData = () => {
@@ -620,12 +662,13 @@ export const SisoImportModule: React.FC = () => {
                 <th className="py-2.5 px-2 text-center">DÍAS</th>
                 <th className="py-2.5 px-3">ESTADO / AUDITORÍA</th>
                 <th className="py-2.5 px-3">SECTOR / CARGA</th>
+                <th className="py-2.5 px-2.5 text-center">PF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {paginatedLicenses.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-400">
+                  <td colSpan={9} className="py-8 text-center text-slate-400">
                     No se encontraron licencias SISO registradas con los filtros aplicados.
                   </td>
                 </tr>
@@ -633,6 +676,14 @@ export const SisoImportModule: React.FC = () => {
                 paginatedLicenses.map((lic, idx) => {
                   const isJustificado = lic.justifica.toUpperCase().includes('JUSTIFICADO');
                   const isSinAuditar = lic.justifica.toUpperCase().includes('SIN AUDITAR');
+                  const legKey = String(lic.nroEmpleado ?? lic.nro_empleado ?? '').trim().toLowerCase();
+                  const dniKey = String(lic.dni ?? '').replace(/\D/g, '');
+                  const cargoIds =
+                    (legKey && legKey !== '0' ? pfCargoLookup.byLegajo.get(legKey) : undefined) ||
+                    (dniKey && dniKey !== '0' ? pfCargoLookup.byDni.get(dniKey) : undefined) ||
+                    [];
+                  const licRef = String(lic.id || lic.siso_id || '');
+                  const pfSummary = dataService.getPfLicenseSummary('SISO', licRef, cargoIds);
 
                   return (
                     <tr key={`siso-row-${lic.siso_id ?? lic.id}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
@@ -675,6 +726,31 @@ export const SisoImportModule: React.FC = () => {
                       <td className="py-2.5 px-3 text-[11px] text-slate-600">
                         <div>{lic.establecimientosOSector || 'CPEM N° 25'}</div>
                         {lic.carga && <div className="text-[10px] text-slate-400 font-mono">Carga: {lic.carga}</div>}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-center whitespace-nowrap">
+                        {pfSummary.total > 0 && onOpenNovedadesPf ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenNovedadesPf(licRef, 'SISO')}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono tabular-nums transition-colors ${
+                              pfSummary.sent === pfSummary.total
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                : pfSummary.sent > 0
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
+                            }`}
+                            title={`Ver y enviar ${pfSummary.total} cargo(s) a Planta Funcional (${pfSummary.sent}/${pfSummary.total} enviados)`}
+                          >
+                            {pfSummary.sent === pfSummary.total ? (
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <Send className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>{pfSummary.sent}/{pfSummary.total}</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-300 text-xs">-</span>
+                        )}
                       </td>
                     </tr>
                   );

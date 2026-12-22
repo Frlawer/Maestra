@@ -24,7 +24,8 @@ import {
   Cloud,
   Check,
   Users2,
-  ClipboardCheck
+  ClipboardCheck,
+  Send
 } from 'lucide-react';
 import { authService } from '../../services/authService';
 import { SystemUser, LicenseRequest } from '../../types';
@@ -39,6 +40,7 @@ import { SuperadminArchivosModule } from './SuperadminArchivosModule';
 import { AsambleaModule } from './AsambleaModule';
 import { HorariosModule } from './HorariosModule';
 import { AusenciasDiariasModule } from './AusenciasDiariasModule';
+import { NovedadesPfModule } from './NovedadesPfModule';
 
 interface AdminLayoutProps {
   onSwitchToPublicPortal: () => void;
@@ -52,6 +54,7 @@ export type AdminTab =
   | 'solicitudes'
   | 'siso'
   | 'asamblea'
+  | 'novedades_pf'
   | 'ausencias'
   | 'horarios'
   | 'configuracion'
@@ -65,6 +68,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const [activeTab, setActiveTab] = useState<AdminTab>('cargos');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [initialRequestToEval, setInitialRequestToEval] = useState<LicenseRequest | null>(null);
+  const [pfFilter, setPfFilter] = useState<{ search?: string; source?: 'TODOS' | 'SISO' | 'Solicitud' } | null>(null);
 
   // Auto-hide panel: starts in icon-only mode to maximize screen space
   const [isPinned, setIsPinned] = useState(false);
@@ -86,6 +90,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     setActiveTab('solicitudes');
   };
 
+  const handleOpenNovedadesPf = (search: string, source: 'SISO' | 'Solicitud') => {
+    setPfFilter({ search, source });
+    setActiveTab('novedades_pf');
+    setMobileMenuOpen(false);
+  };
+
   const generalNavItems: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5 shrink-0" /> },
     { id: 'cargos', label: 'Cargos y Puestos', icon: <Briefcase className="w-5 h-5 shrink-0" /> },
@@ -93,6 +103,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     { id: 'solicitudes', label: 'Solicitudes de Licencias', icon: <FileText className="w-5 h-5 shrink-0" /> },
     { id: 'siso', label: 'SISO (Carga y Filtros)', icon: <FileSpreadsheet className="w-5 h-5 shrink-0" /> },
     { id: 'asamblea', label: 'Asamblea', icon: <Users2 className="w-5 h-5 shrink-0" /> },
+    { id: 'novedades_pf', label: 'Novedades PF', icon: <Send className="w-5 h-5 shrink-0" /> },
     { id: 'ausencias', label: 'Ausencias', icon: <ClipboardCheck className="w-5 h-5 shrink-0" /> },
     { id: 'horarios', label: 'Asignar Horarios', icon: <Clock className="w-5 h-5 shrink-0" /> },
     { id: 'configuracion', label: 'Tipos de Licencias', icon: <Settings className="w-5 h-5 shrink-0" /> },
@@ -558,14 +569,25 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             <SolicitudesAdminModule
               initialSelectedRequest={initialRequestToEval}
               onClearInitialSelected={() => setInitialRequestToEval(null)}
+              onOpenNovedadesPf={handleOpenNovedadesPf}
             />
           )}
 
-          {activeTab === 'siso' && <SisoImportModule />}
+          {activeTab === 'siso' && (
+            <SisoImportModule onOpenNovedadesPf={handleOpenNovedadesPf} />
+          )}
 
           {activeTab === 'configuracion' && <ConfiguracionModule />}
 
           {activeTab === 'asamblea' && <AsambleaModule />}
+
+          {activeTab === 'novedades_pf' && (
+            <NovedadesPfModule
+              initialSearch={pfFilter?.search}
+              initialSource={pfFilter?.source}
+              onClearInitialFilter={() => setPfFilter(null)}
+            />
+          )}
 
           {activeTab === 'usuarios' && isSuperadmin && <UsuariosModule />}
 

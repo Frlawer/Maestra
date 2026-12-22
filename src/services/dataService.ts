@@ -27,12 +27,54 @@ import {
   RespaldoAusencia,
   AsambleaEstadoPublicacion,
   AsambleaPublicacionRecord,
+  PfConfiguracion,
+  PfCatalogoItem,
+  PfCatalogoTipo,
+  PfMapeoCargo,
+  PfMapeoMotivo,
+  PfEnvioRecord,
+  PfEnvioParams,
 } from '../types';
 import {
   formatCargoCompactCode,
   getDiaSemanaFromYMD,
   normalizeLegacyCargoText,
 } from '../utils/horariosUtils';
+import {
+  DEFAULT_PF_CATALOGOS,
+  DEFAULT_PF_CONFIG,
+  extractPfGradoFromCurso,
+  extractPfSeccionFromCargo,
+  extractPfTurnoCodeFromCargo,
+  resolveCatalogNro,
+} from '../utils/plantaFuncionalUtils';
+import {
+  CONFIRMED_PF_INTERNAL_IDS,
+  matchCargoToPfSeed,
+} from '../utils/pfCargosSeedData';
+import { PF_MOTIVOS_SEED_ROWS } from '../utils/pfMotivosSeedData';
+
+const PF_MOTIVOS_CATALOGO_ITEMS: PfCatalogoItem[] = PF_MOTIVOS_SEED_ROWS.map((r) => ({
+  tipo: 'motivo',
+  nroInterno: r.tipotramnro,
+  codigo: r.codigo,
+  descripcion: r.descripcion,
+  meta: { tipo_novedad: r.tipo, tipotramnro: r.tipotramnro },
+  activo: true,
+}));
+
+const ALL_DEFAULT_PF_CATALOGOS: PfCatalogoItem[] = (() => {
+  const seen = new Set<string>();
+  const list: PfCatalogoItem[] = [];
+  for (const item of [...DEFAULT_PF_CATALOGOS, ...PF_MOTIVOS_CATALOGO_ITEMS]) {
+    const key = `${item.tipo}|${item.codigo.toUpperCase()}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(item);
+    }
+  }
+  return list;
+})();
 
 const LEGACY_STORAGE_KEYS = [
   'cpem_agents_v7',
@@ -390,6 +432,12 @@ class DataService {
   private ausenciasFirestoreUnsub: (() => void) | null = null;
   private asambleaPublicaciones: Map<string, AsambleaPublicacionRecord> = new Map();
   private asambleaStorageMode: 'supabase' | 'local' = 'supabase';
+  private pfConfig: PfConfiguracion = { ...DEFAULT_PF_CONFIG };
+  private pfCatalogos: PfCatalogoItem[] = [...ALL_DEFAULT_PF_CATALOGOS];
+  private pfMapeosCargos: Map<number, PfMapeoCargo> = new Map();
+  private pfMapeosMotivos: Map<string, PfMapeoMotivo> = new Map();
+  private pfEnvios: Map<string, PfEnvioRecord> = new Map();
+  private pfStorageMode: 'supabase' | 'local' = 'supabase';
   private initialized = false;
   private isLoaded = false;
   private loadPromise: Promise<void> | null = null;
@@ -660,6 +708,26 @@ class DataService {
       seccion: formatSeccionDisplay(c.seccion),
       seccion_raw: c.seccion || '',
       descripcion: c.descripccion || '',
+      categoria:
+        c.categoria !== undefined && c.categoria !== null && String(c.categoria).trim() !== ''
+          ? String(c.categoria).trim().toUpperCase()
+          : matchCargoToPfSeed({
+              secuencia: c.secuencia,
+              turno_codigo: c.turno,
+              curso_raw: c.curso,
+              seccion_raw: c.seccion,
+              descripcion: c.descripccion,
+            })?.categoria || undefined,
+      materia_cod:
+        c.materia_cod !== undefined && c.materia_cod !== null && String(c.materia_cod).trim() !== ''
+          ? String(c.materia_cod).trim()
+          : matchCargoToPfSeed({
+              secuencia: c.secuencia,
+              turno_codigo: c.turno,
+              curso_raw: c.curso,
+              seccion_raw: c.seccion,
+              descripcion: c.descripccion,
+            })?.materiaCod || undefined,
       obligaciones: String(c.obligaciones || 1),
       area: areaObj?.descripcion || '',
       area_id: numAreaId,
@@ -918,6 +986,9 @@ class DataService {
       // 8. Seguimiento de publicaciones en Asamblea
       await this.refreshAsambleaPublicacionesFromSupabase(false);
 
+      // 9. Planta Funcional (Neuquén ws.neuquen.gov.ar/web/)
+      await this.refreshPfFromSupabase(false);
+
       this.isLoaded = true;
       this.notifyListeners();
     } catch (err) {
@@ -1046,6 +1117,21 @@ class DataService {
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'asamblea_publicaciones' }, () => {
           this.refreshAsambleaPublicacionesFromSupabase(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pf_configuracion' }, () => {
+          this.refreshPfFromSupabase(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pf_catalogos' }, () => {
+          this.refreshPfFromSupabase(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pf_mapeos_cargos' }, () => {
+          this.refreshPfFromSupabase(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pf_mapeos_motivos' }, () => {
+          this.refreshPfFromSupabase(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pf_envios' }, () => {
+          this.refreshPfFromSupabase(true);
         })
         .subscribe();
     } catch (e) {
@@ -1886,22 +1972,41 @@ class DataService {
     const maxOrden = this.cargos.reduce((max, c) => Math.max(max, c.ordenVisual || 0), 0);
     const nextOrden = data.ordenVisual || maxOrden + 1;
 
-    const { data: insCargo, error: cgErr } = await this.insertWithIdentityFallback(
+    const cargoInsertPayload: Record<string, any> = {
+      secuencia: secuenciaNum,
+      turno: turnoCode,
+      curso: rawCurso || null,
+      seccion: rawSeccion || null,
+      descripccion: data.descripcion.trim().slice(0, 150),
+      obligaciones: obligacionesNum,
+      area_id: resolvedAreaId,
+      activo: true,
+      tiene_art: Boolean(data.tieneArticulacion),
+      orden_visual: nextOrden,
+    };
+    if (data.categoria !== undefined) {
+      cargoInsertPayload.categoria = data.categoria.trim().toUpperCase().slice(0, 10) || null;
+    }
+    if (data.materia_cod !== undefined) {
+      cargoInsertPayload.materia_cod = data.materia_cod.trim().slice(0, 20) || null;
+    }
+
+    let { data: insCargo, error: cgErr } = await this.insertWithIdentityFallback(
       'cargos',
       'cargo_id',
-      {
-        secuencia: secuenciaNum,
-        turno: turnoCode,
-        curso: rawCurso || null,
-        seccion: rawSeccion || null,
-        descripccion: data.descripcion.trim().slice(0, 150),
-        obligaciones: obligacionesNum,
-        area_id: resolvedAreaId,
-        activo: true,
-        tiene_art: Boolean(data.tieneArticulacion),
-        orden_visual: nextOrden,
-      }
+      cargoInsertPayload
     );
+
+    if (
+      cgErr &&
+      (cgErr.message?.includes('categoria') || cgErr.message?.includes('materia_cod'))
+    ) {
+      delete cargoInsertPayload.categoria;
+      delete cargoInsertPayload.materia_cod;
+      const retry = await this.insertWithIdentityFallback('cargos', 'cargo_id', cargoInsertPayload);
+      insCargo = retry.data;
+      cgErr = retry.error;
+    }
 
     if (cgErr || !insCargo) {
       throw new Error(cgErr?.message || 'Error al crear cargo en Supabase.');
@@ -2005,12 +2110,31 @@ class DataService {
     }
     if (updates.activo !== undefined) sbUpdates.activo = updates.activo;
     if (updates.tieneArticulacion !== undefined) sbUpdates.tiene_art = updates.tieneArticulacion;
+    if (updates.categoria !== undefined) {
+      sbUpdates.categoria = updates.categoria.trim().toUpperCase().slice(0, 10) || null;
+    }
+    if (updates.materia_cod !== undefined) {
+      sbUpdates.materia_cod = updates.materia_cod.trim().slice(0, 20) || null;
+    }
 
     if (Object.keys(sbUpdates).length > 0) {
-      const { error } = await supabase
+      let { error } = await supabase
         .from('cargos')
         .update(sbUpdates)
         .eq('cargo_id', numCargoId);
+      if (
+        error &&
+        (error.message?.includes('categoria') || error.message?.includes('materia_cod'))
+      ) {
+        delete sbUpdates.categoria;
+        delete sbUpdates.materia_cod;
+        if (Object.keys(sbUpdates).length > 0) {
+          const retry = await supabase.from('cargos').update(sbUpdates).eq('cargo_id', numCargoId);
+          error = retry.error;
+        } else {
+          error = null;
+        }
+      }
       if (error) {
         throw new Error(`Error actualizando cargo en Supabase: ${error.message}`);
       }
@@ -5573,6 +5697,818 @@ class DataService {
     this.asambleaStorageMode = 'local';
     this.saveAsambleaLocalFallback();
     return { mode: 'local', record: optimistic };
+  }
+
+  // ============================================================================
+  // PLANTA FUNCIONAL (ws.neuquen.gov.ar/web/ - CPEM N° 25 escnro 466)
+  // ============================================================================
+  private isMissingTableError(error: any): boolean {
+    if (!error) return false;
+    const msg = `${error?.message || ''} ${error?.code || ''}`.toLowerCase();
+    return (
+      msg.includes('pgrst205') ||
+      msg.includes('does not exist') ||
+      msg.includes('schema cache') ||
+      msg.includes('could not find the table')
+    );
+  }
+
+  private loadPfLocalFallback() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const cfgRaw = localStorage.getItem('cpem_pf_config_v1');
+      if (cfgRaw) {
+        const parsed = JSON.parse(cfgRaw);
+        const nonEmptySitRev: Record<string, string> = Object.fromEntries(
+          Object.entries(parsed?.sitRevMap || {})
+            .filter(([, v]) => String(v ?? '').trim() !== '')
+            .map(([k, v]) => [k, String(v).trim()])
+        );
+        const rawTid = String(parsed?.tidnroDefault || '').trim();
+        this.pfConfig = {
+          ...DEFAULT_PF_CONFIG,
+          ...parsed,
+          tidnroDefault: !rawTid || rawTid === '5' ? '1' : rawTid,
+          tipotramnroDefault:
+            String(parsed?.tipotramnroDefault || '').trim() || DEFAULT_PF_CONFIG.tipotramnroDefault,
+          sitRevMap: { ...DEFAULT_PF_CONFIG.sitRevMap, ...nonEmptySitRev },
+        };
+      }
+      const catRaw = localStorage.getItem('cpem_pf_catalogos_v1');
+      if (catRaw) {
+        const arr = JSON.parse(catRaw);
+        if (Array.isArray(arr)) this.pfCatalogos = this.mergeDefaultPfCatalogos(arr);
+      }
+      const mcRaw = localStorage.getItem('cpem_pf_mapeos_cargos_v1');
+      if (mcRaw) {
+        const obj = JSON.parse(mcRaw);
+        const map = new Map<number, PfMapeoCargo>();
+        Object.entries(obj || {}).forEach(([k, v]) => map.set(Number(k), v as PfMapeoCargo));
+        this.pfMapeosCargos = map;
+      }
+      const mmRaw = localStorage.getItem('cpem_pf_mapeos_motivos_v1');
+      if (mmRaw) {
+        const obj = JSON.parse(mmRaw);
+        const map = new Map<string, PfMapeoMotivo>();
+        Object.entries(obj || {}).forEach(([k, v]) => map.set(k, v as PfMapeoMotivo));
+        this.pfMapeosMotivos = map;
+      }
+      const envRaw = localStorage.getItem('cpem_pf_envios_v1');
+      if (envRaw) {
+        const obj = JSON.parse(envRaw);
+        const map = new Map<string, PfEnvioRecord>();
+        Object.entries(obj || {}).forEach(([k, v]) => map.set(k, v as PfEnvioRecord));
+        this.pfEnvios = map;
+      }
+    } catch {
+      // Ignore storage parse error
+    }
+  }
+
+  private savePfLocalFallback() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('cpem_pf_config_v1', JSON.stringify(this.pfConfig));
+      localStorage.setItem('cpem_pf_catalogos_v1', JSON.stringify(this.pfCatalogos));
+      localStorage.setItem(
+        'cpem_pf_mapeos_cargos_v1',
+        JSON.stringify(Object.fromEntries(this.pfMapeosCargos.entries()))
+      );
+      localStorage.setItem(
+        'cpem_pf_mapeos_motivos_v1',
+        JSON.stringify(Object.fromEntries(this.pfMapeosMotivos.entries()))
+      );
+      localStorage.setItem(
+        'cpem_pf_envios_v1',
+        JSON.stringify(Object.fromEntries(this.pfEnvios.entries()))
+      );
+    } catch {
+      // Ignore quota error
+    }
+  }
+
+  private mergeDefaultPfCatalogos(items: PfCatalogoItem[]): PfCatalogoItem[] {
+    // Limpiar el viejo valor erróneo tipo_doc DNI='5' (en el HTML real value='1')
+    const cleaned = items.filter(
+      (c) => !(c.tipo === 'tipo_doc' && c.codigo === '5' && c.nroInterno === '5')
+    );
+    const merged = [...cleaned];
+    const existingKeys = new Set(cleaned.map((c) => `${c.tipo}|${c.codigo.toUpperCase()}`));
+    for (const def of ALL_DEFAULT_PF_CATALOGOS) {
+      const k = `${def.tipo}|${def.codigo.toUpperCase()}`;
+      if (!existingKeys.has(k)) {
+        merged.push(def);
+        existingKeys.add(k);
+      }
+    }
+    return merged;
+  }
+
+  private mapDbPfConfig(row: any): PfConfiguracion {
+    const nonEmptySitRev: Record<string, string> =
+      row.sit_rev_map && typeof row.sit_rev_map === 'object'
+        ? Object.fromEntries(
+            Object.entries(row.sit_rev_map)
+              .filter(([, v]) => String(v ?? '').trim() !== '')
+              .map(([k, v]) => [k, String(v).trim()])
+          )
+        : {};
+    const rawTid = String(row.tidnro_default || '').trim();
+    return {
+      config_id: row.config_id !== undefined ? Number(row.config_id) : undefined,
+      clave: String(row.clave || 'default'),
+      baseUrl: String(row.base_url || DEFAULT_PF_CONFIG.baseUrl),
+      escnro: String(row.escnro || '466'),
+      tenro: String(row.tenro || ''),
+      nuevoDefault: Number(row.nuevo_default ?? 1),
+      tidnroDefault: !rawTid || rawTid === '5' ? '1' : rawTid,
+      tipotramnroDefault:
+        String(row.tipotramnro_default || '').trim() || DEFAULT_PF_CONFIG.tipotramnroDefault,
+      autoMarcarAlEnviar: Boolean(row.auto_marcar_al_enviar),
+      sitRevMap: {
+        ...DEFAULT_PF_CONFIG.sitRevMap,
+        ...nonEmptySitRev,
+      },
+      actualizadoPor: row.actualizado_por || undefined,
+      updatedAt: row.updated_at || undefined,
+    };
+  }
+
+  private mapDbPfCatalogo(row: any): PfCatalogoItem {
+    return {
+      catalogo_id: row.catalogo_id !== undefined ? Number(row.catalogo_id) : undefined,
+      tipo: String(row.tipo) as PfCatalogoTipo,
+      nroInterno: String(row.nro_interno || ''),
+      codigo: String(row.codigo || ''),
+      descripcion: String(row.descripcion || ''),
+      meta: row.meta && typeof row.meta === 'object' ? row.meta : {},
+      activo: row.activo !== false,
+    };
+  }
+
+  private mapDbPfMapeoCargo(row: any): PfMapeoCargo {
+    const cid = Number(row.cargo_id);
+    return {
+      mapeo_cargo_id: row.mapeo_cargo_id !== undefined ? Number(row.mapeo_cargo_id) : undefined,
+      cargoId: `cargo-${cid}`,
+      cargo_id: cid,
+      categoriaCod: String(row.categoria_cod || ''),
+      categoriaNro: String(row.categoria_nro || ''),
+      categoriaDesc: row.categoria_desc || undefined,
+      turnoCod: String(row.turno_cod || ''),
+      turnoNro: String(row.turno_nro || ''),
+      turnoDesc: row.turno_desc || undefined,
+      gradoCod: String(row.grado_cod || ''),
+      gradoDesc: row.grado_desc || undefined,
+      seccionCod: String(row.seccion_cod || ''),
+      seccionNro: String(row.seccion_nro || ''),
+      seccionDesc: row.seccion_desc || undefined,
+      materiaCod: String(row.materia_cod || ''),
+      materiaNro: String(row.materia_nro || ''),
+      materiaDesc: row.materia_desc || undefined,
+      secuenciaOverride: row.secuencia_override || undefined,
+      obligacionesDefault: row.obligaciones_default || undefined,
+      sitRevDefault: row.sit_rev_default || undefined,
+      actualizadoPor: row.actualizado_por || undefined,
+      updatedAt: row.updated_at || undefined,
+    };
+  }
+
+  private mapDbPfMapeoMotivo(row: any): PfMapeoMotivo {
+    return {
+      mapeo_motivo_id: row.mapeo_motivo_id !== undefined ? Number(row.mapeo_motivo_id) : undefined,
+      origen: row.origen === 'SISO' ? 'SISO' : 'Solicitud',
+      codigoLocal: String(row.codigo_local || ''),
+      nombreLocal: row.nombre_local || undefined,
+      tramiteCod: String(row.tramite_cod || ''),
+      motivoDesc: row.motivo_desc || undefined,
+      tipotramnro: String(row.tipotramnro || ''),
+      actualizadoPor: row.actualizado_por || undefined,
+      updatedAt: row.updated_at || undefined,
+    };
+  }
+
+  private mapDbPfEnvio(row: any): PfEnvioRecord {
+    const cid = Number(row.cargo_id);
+    const agId = row.agente_id !== undefined && row.agente_id !== null ? Number(row.agente_id) : null;
+    return {
+      envio_id: row.envio_id !== undefined ? Number(row.envio_id) : undefined,
+      itemKey: String(row.item_key || ''),
+      origen: row.origen === 'SISO' ? 'SISO' : 'Solicitud',
+      licenciaRef: String(row.licencia_ref || ''),
+      cargoId: `cargo-${cid}`,
+      cargo_id: cid,
+      agenteId: agId ? `ag-${agId}` : undefined,
+      agente_id: agId,
+      estado: row.estado === 'anulada' ? 'anulada' : 'enviada',
+      urlGenerada: row.url_generada || undefined,
+      parametrosJson: row.parametros_json && typeof row.parametros_json === 'object' ? row.parametros_json : {},
+      observacion: row.observacion || undefined,
+      enviadoPor: row.enviado_por || undefined,
+      enviadoAt: row.enviado_at || undefined,
+      updatedAt: row.updated_at || undefined,
+    };
+  }
+
+  public async refreshPfFromSupabase(notify = true): Promise<void> {
+    try {
+      const [cfgRes, catRes, mcRes, mmRes, envRes] = await Promise.all([
+        supabase.from('pf_configuracion').select('*').eq('clave', 'default').maybeSingle(),
+        this.fetchAllRows('pf_catalogos', 'catalogo_id', true),
+        this.fetchAllRows('pf_mapeos_cargos', 'cargo_id', true),
+        this.fetchAllRows('pf_mapeos_motivos', 'mapeo_motivo_id', true),
+        this.fetchAllRows('pf_envios', 'envio_id', false),
+      ]);
+
+      const missing =
+        this.isMissingTableError(cfgRes.error) ||
+        this.isMissingTableError(catRes.error) ||
+        this.isMissingTableError(mcRes.error) ||
+        this.isMissingTableError(mmRes.error) ||
+        this.isMissingTableError(envRes.error);
+
+      if (missing) {
+        this.pfStorageMode = 'local';
+        this.loadPfLocalFallback();
+        if (notify) this.notifyListeners();
+        return;
+      }
+
+      this.pfStorageMode = 'supabase';
+      if (!cfgRes.error && cfgRes.data) {
+        this.pfConfig = this.mapDbPfConfig(cfgRes.data);
+      }
+      if (!catRes.error && catRes.data) {
+        this.pfCatalogos = this.mergeDefaultPfCatalogos(
+          catRes.data.map((r: any) => this.mapDbPfCatalogo(r))
+        );
+      }
+      if (!mcRes.error && mcRes.data) {
+        const map = new Map<number, PfMapeoCargo>();
+        for (const r of mcRes.data) {
+          const mapped = this.mapDbPfMapeoCargo(r);
+          map.set(mapped.cargo_id, mapped);
+        }
+        this.pfMapeosCargos = map;
+      }
+      if (!mmRes.error && mmRes.data) {
+        const map = new Map<string, PfMapeoMotivo>();
+        for (const r of mmRes.data) {
+          const mapped = this.mapDbPfMapeoMotivo(r);
+          map.set(`${mapped.origen}|${mapped.codigoLocal}`, mapped);
+        }
+        this.pfMapeosMotivos = map;
+      }
+      if (!envRes.error && envRes.data) {
+        const map = new Map<string, PfEnvioRecord>();
+        for (const r of envRes.data) {
+          const mapped = this.mapDbPfEnvio(r);
+          if (mapped.itemKey) map.set(mapped.itemKey, mapped);
+        }
+        this.pfEnvios = map;
+      }
+      if (notify) this.notifyListeners();
+    } catch (err) {
+      console.warn('Error refreshing Planta Funcional from Supabase:', err);
+    }
+  }
+
+  public getPfStorageMode(): 'supabase' | 'local' {
+    return this.pfStorageMode;
+  }
+
+  public getPfConfig(): PfConfiguracion {
+    return this.pfConfig;
+  }
+
+  public getPfCatalogos(tipo?: PfCatalogoTipo): PfCatalogoItem[] {
+    if (!tipo) return this.pfCatalogos;
+    return this.pfCatalogos.filter((c) => c.tipo === tipo && c.activo !== false);
+  }
+
+  public getPfMapeosCargosMap(): Map<number, PfMapeoCargo> {
+    return this.pfMapeosCargos;
+  }
+
+  public getPfMapeosMotivosMap(): Map<string, PfMapeoMotivo> {
+    return this.pfMapeosMotivos;
+  }
+
+  public getPfEnviosMap(): Map<string, PfEnvioRecord> {
+    return this.pfEnvios;
+  }
+
+  public getPfEnvioKey(origen: 'Solicitud' | 'SISO', licenciaRef: string, cargo_id: number): string {
+    return `${origen === 'SISO' ? 'siso' : 'sol'}|${String(licenciaRef).trim()}|${cargo_id}`;
+  }
+
+  public getPfLicenseSummary(
+    origen: 'Solicitud' | 'SISO',
+    licenciaRef: string,
+    cargoIds: number[]
+  ): { sent: number; total: number } {
+    if (!cargoIds.length) return { sent: 0, total: 0 };
+    let sent = 0;
+    for (const cid of cargoIds) {
+      const rec = this.pfEnvios.get(this.getPfEnvioKey(origen, licenciaRef, cid));
+      if (rec && rec.estado === 'enviada') sent++;
+    }
+    return { sent, total: cargoIds.length };
+  }
+
+  public async savePfConfig(updates: Partial<PfConfiguracion>): Promise<'supabase' | 'local'> {
+    const actorEmail = authService.getCurrentUser()?.email || 'admin@cpem25.edu.ar';
+    const nowIso = new Date().toISOString();
+    const next: PfConfiguracion = {
+      ...this.pfConfig,
+      ...updates,
+      sitRevMap: {
+        ...this.pfConfig.sitRevMap,
+        ...(updates.sitRevMap || {}),
+      },
+      actualizadoPor: actorEmail,
+      updatedAt: nowIso,
+    };
+
+    this.pfConfig = next;
+    this.notifyListeners();
+
+    if (this.pfStorageMode === 'supabase') {
+      const { data, error } = await supabase
+        .from('pf_configuracion')
+        .upsert(
+          {
+            clave: 'default',
+            base_url: next.baseUrl.trim() || DEFAULT_PF_CONFIG.baseUrl,
+            escnro: next.escnro.trim() || '466',
+            tenro: next.tenro.trim(),
+            nuevo_default: Number(next.nuevoDefault || 1),
+            tidnro_default: next.tidnroDefault.trim() || '1',
+            tipotramnro_default: next.tipotramnroDefault.trim(),
+            auto_marcar_al_enviar: Boolean(next.autoMarcarAlEnviar),
+            sit_rev_map: next.sitRevMap,
+            actualizado_por: actorEmail,
+            updated_at: nowIso,
+          },
+          { onConflict: 'clave' }
+        )
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        this.pfConfig = this.mapDbPfConfig(data);
+        this.notifyListeners();
+        return 'supabase';
+      }
+      if (this.isMissingTableError(error)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+        return 'local';
+      }
+      throw new Error(error?.message || 'Error al guardar configuración de Planta Funcional.');
+    }
+
+    this.savePfLocalFallback();
+    return 'local';
+  }
+
+  public async upsertPfCatalogoItems(items: PfCatalogoItem[]): Promise<'supabase' | 'local'> {
+    if (!items.length) return this.pfStorageMode;
+    const nowIso = new Date().toISOString();
+
+    // Update memory optimistically
+    const merged = [...this.pfCatalogos];
+    for (const item of items) {
+      const idx = merged.findIndex(
+        (m) => m.tipo === item.tipo && m.codigo.toUpperCase() === item.codigo.toUpperCase()
+      );
+      if (idx >= 0) {
+        merged[idx] = { ...merged[idx], ...item, activo: true };
+      } else {
+        merged.push({ ...item, activo: true });
+      }
+    }
+    this.pfCatalogos = merged;
+    this.notifyListeners();
+
+    if (this.pfStorageMode === 'supabase') {
+      const rows = items.map((it) => ({
+        tipo: it.tipo,
+        nro_interno: String(it.nroInterno || '').trim(),
+        codigo: String(it.codigo || '').trim(),
+        descripcion: String(it.descripcion || '').trim(),
+        meta: it.meta || {},
+        activo: true,
+        updated_at: nowIso,
+      }));
+      const { error } = await supabase
+        .from('pf_catalogos')
+        .upsert(rows, { onConflict: 'tipo,codigo' });
+
+      if (!error) {
+        await this.refreshPfFromSupabase(true);
+        return 'supabase';
+      }
+      if (this.isMissingTableError(error)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+        return 'local';
+      }
+      throw new Error(error?.message || 'Error al importar códigos al catálogo.');
+    }
+
+    this.savePfLocalFallback();
+    return 'local';
+  }
+
+  public async deletePfCatalogoItem(item: PfCatalogoItem): Promise<'supabase' | 'local'> {
+    this.pfCatalogos = this.pfCatalogos.filter(
+      (c) => !(c.tipo === item.tipo && c.codigo === item.codigo)
+    );
+    this.notifyListeners();
+
+    if (this.pfStorageMode === 'supabase') {
+      const query = item.catalogo_id
+        ? supabase.from('pf_catalogos').delete().eq('catalogo_id', item.catalogo_id)
+        : supabase.from('pf_catalogos').delete().eq('tipo', item.tipo).eq('codigo', item.codigo);
+      const { error } = await query;
+      if (!error) return 'supabase';
+      if (this.isMissingTableError(error)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+        return 'local';
+      }
+      throw new Error(error?.message || 'Error al eliminar elemento del catálogo.');
+    }
+
+    this.savePfLocalFallback();
+    return 'local';
+  }
+
+  public async savePfMapeoCargo(
+    payload: Omit<PfMapeoCargo, 'cargoId' | 'mapeo_cargo_id' | 'actualizadoPor' | 'updatedAt'>
+  ): Promise<'supabase' | 'local'> {
+    const actorEmail = authService.getCurrentUser()?.email || 'admin@cpem25.edu.ar';
+    const nowIso = new Date().toISOString();
+    const record: PfMapeoCargo = {
+      ...payload,
+      cargoId: `cargo-${payload.cargo_id}`,
+      actualizadoPor: actorEmail,
+      updatedAt: nowIso,
+    };
+
+    const nextMap = new Map(this.pfMapeosCargos);
+    nextMap.set(record.cargo_id, record);
+    this.pfMapeosCargos = nextMap;
+    this.notifyListeners();
+
+    if (this.pfStorageMode === 'supabase') {
+      const { data, error } = await supabase
+        .from('pf_mapeos_cargos')
+        .upsert(
+          {
+            cargo_id: record.cargo_id,
+            categoria_cod: record.categoriaCod.trim(),
+            categoria_nro: record.categoriaNro.trim(),
+            categoria_desc: record.categoriaDesc?.trim() || null,
+            turno_cod: record.turnoCod.trim(),
+            turno_nro: record.turnoNro.trim(),
+            turno_desc: record.turnoDesc?.trim() || null,
+            grado_cod: record.gradoCod.trim(),
+            grado_desc: record.gradoDesc?.trim() || null,
+            seccion_cod: record.seccionCod.trim(),
+            seccion_nro: record.seccionNro.trim(),
+            seccion_desc: record.seccionDesc?.trim() || null,
+            materia_cod: record.materiaCod.trim(),
+            materia_nro: record.materiaNro.trim(),
+            materia_desc: record.materiaDesc?.trim() || null,
+            secuencia_override: record.secuenciaOverride?.trim() || null,
+            obligaciones_default: record.obligacionesDefault?.trim() || null,
+            sit_rev_default: record.sitRevDefault?.trim() || null,
+            actualizado_por: actorEmail,
+            updated_at: nowIso,
+          },
+          { onConflict: 'cargo_id' }
+        )
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        const refreshed = new Map(this.pfMapeosCargos);
+        refreshed.set(record.cargo_id, this.mapDbPfMapeoCargo(data));
+        this.pfMapeosCargos = refreshed;
+        this.notifyListeners();
+        return 'supabase';
+      }
+      if (this.isMissingTableError(error)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+        return 'local';
+      }
+      throw new Error(error?.message || 'Error al guardar mapeo de cargo.');
+    }
+
+    this.savePfLocalFallback();
+    return 'local';
+  }
+
+  public async savePfMapeoMotivo(
+    payload: Omit<PfMapeoMotivo, 'mapeo_motivo_id' | 'actualizadoPor' | 'updatedAt'>
+  ): Promise<'supabase' | 'local'> {
+    const actorEmail = authService.getCurrentUser()?.email || 'admin@cpem25.edu.ar';
+    const nowIso = new Date().toISOString();
+    const record: PfMapeoMotivo = {
+      ...payload,
+      actualizadoPor: actorEmail,
+      updatedAt: nowIso,
+    };
+
+    const key = `${record.origen}|${record.codigoLocal}`;
+    const nextMap = new Map(this.pfMapeosMotivos);
+    nextMap.set(key, record);
+    this.pfMapeosMotivos = nextMap;
+    this.notifyListeners();
+
+    if (this.pfStorageMode === 'supabase') {
+      const { data, error } = await supabase
+        .from('pf_mapeos_motivos')
+        .upsert(
+          {
+            origen: record.origen,
+            codigo_local: record.codigoLocal.trim(),
+            nombre_local: record.nombreLocal?.trim() || null,
+            tramite_cod: record.tramiteCod.trim(),
+            motivo_desc: record.motivoDesc?.trim() || null,
+            tipotramnro: record.tipotramnro.trim(),
+            actualizado_por: actorEmail,
+            updated_at: nowIso,
+          },
+          { onConflict: 'origen,codigo_local' }
+        )
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        const refreshed = new Map(this.pfMapeosMotivos);
+        const mapped = this.mapDbPfMapeoMotivo(data);
+        refreshed.set(`${mapped.origen}|${mapped.codigoLocal}`, mapped);
+        this.pfMapeosMotivos = refreshed;
+        this.notifyListeners();
+        return 'supabase';
+      }
+      if (this.isMissingTableError(error)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+        return 'local';
+      }
+      throw new Error(error?.message || 'Error al guardar mapeo de motivo.');
+    }
+
+    this.savePfLocalFallback();
+    return 'local';
+  }
+
+  public async savePfEnvioState(payload: {
+    origen: 'Solicitud' | 'SISO';
+    licenciaRef: string;
+    cargo_id: number;
+    agente_id?: number | null;
+    estado: 'enviada' | 'anulada';
+    urlGenerada?: string;
+    parametrosJson?: Partial<PfEnvioParams>;
+    observacion?: string;
+  }): Promise<'supabase' | 'local'> {
+    const actorEmail = authService.getCurrentUser()?.email || 'admin@cpem25.edu.ar';
+    const nowIso = new Date().toISOString();
+    const itemKey = this.getPfEnvioKey(payload.origen, payload.licenciaRef, payload.cargo_id);
+    const previous = this.pfEnvios.get(itemKey);
+
+    const optimistic: PfEnvioRecord = {
+      envio_id: previous?.envio_id,
+      itemKey,
+      origen: payload.origen,
+      licenciaRef: payload.licenciaRef,
+      cargoId: `cargo-${payload.cargo_id}`,
+      cargo_id: payload.cargo_id,
+      agenteId: payload.agente_id ? `ag-${payload.agente_id}` : undefined,
+      agente_id: payload.agente_id ?? null,
+      estado: payload.estado,
+      urlGenerada: payload.urlGenerada ?? previous?.urlGenerada,
+      parametrosJson: payload.parametrosJson ?? previous?.parametrosJson,
+      observacion: payload.observacion ?? previous?.observacion,
+      enviadoPor: actorEmail,
+      enviadoAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextMap = new Map(this.pfEnvios);
+    nextMap.set(itemKey, optimistic);
+    this.pfEnvios = nextMap;
+    this.notifyListeners();
+
+    if (this.pfStorageMode === 'supabase') {
+      const { data, error } = await supabase
+        .from('pf_envios')
+        .upsert(
+          {
+            item_key: itemKey,
+            origen: payload.origen,
+            licencia_ref: String(payload.licenciaRef),
+            cargo_id: payload.cargo_id,
+            agente_id: payload.agente_id ?? null,
+            estado: payload.estado,
+            url_generada: optimistic.urlGenerada || null,
+            parametros_json: optimistic.parametrosJson || {},
+            observacion: optimistic.observacion?.trim() || null,
+            enviado_por: actorEmail,
+            enviado_at: nowIso,
+            updated_at: nowIso,
+          },
+          { onConflict: 'item_key' }
+        )
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        const refreshed = new Map(this.pfEnvios);
+        refreshed.set(itemKey, this.mapDbPfEnvio(data));
+        this.pfEnvios = refreshed;
+        this.notifyListeners();
+        return 'supabase';
+      }
+      if (this.isMissingTableError(error)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+        return 'local';
+      }
+
+      // Rollback on real error
+      const rollback = new Map(this.pfEnvios);
+      if (previous) rollback.set(itemKey, previous);
+      else rollback.delete(itemKey);
+      this.pfEnvios = rollback;
+      this.notifyListeners();
+      throw new Error(error?.message || 'Error al registrar estado de envío.');
+    }
+
+    this.savePfLocalFallback();
+    return 'local';
+  }
+
+  /**
+   * Sincroniza en bloque todos los cargos activos contra el listado oficial CSV
+   * de Planta Funcional (actualiza categoria y materia_cod si existen las columnas
+   * en public.cargos y completa pf_mapeos_cargos sin sobrescribir códigos ya cargados).
+   */
+  public async bulkSyncCargosPfFromSeed(): Promise<{
+    matched: number;
+    unmatched: number;
+    updatedCargosCol: number;
+    updatedMapeos: number;
+    mode: 'supabase' | 'local';
+    cargosColsMissing: boolean;
+  }> {
+    const activeCargos = this.cargos.filter((c) => c.activo !== false);
+    const actorEmail = authService.getCurrentUser()?.email || 'admin@cpem25.edu.ar';
+    const nowIso = new Date().toISOString();
+
+    let matched = 0;
+    let unmatched = 0;
+    let updatedCargosCol = 0;
+    let updatedMapeos = 0;
+    let cargosColsMissing = false;
+
+    const mapeoUpserts: Record<string, any>[] = [];
+
+    for (const cargo of activeCargos) {
+      const seed = matchCargoToPfSeed(cargo);
+      const cid = cargo.cargo_id || 0;
+      if (!seed || !cid) {
+        if (!cargo.categoria && !cargo.materia_cod) unmatched++;
+        continue;
+      }
+      matched++;
+
+      const catCod = seed.categoria;
+      const matCod = seed.materiaCod;
+      const turnoCod = seed.turno || extractPfTurnoCodeFromCargo(cargo.turno, cargo.turno_codigo);
+      const gradoCod = seed.grado || extractPfGradoFromCurso(cargo.curso, cargo.curso_raw);
+      const seccionCod =
+        seed.seccion || extractPfSeccionFromCargo(cargo.seccion, cargo.seccion_raw);
+
+      const catNro =
+        resolveCatalogNro(this.pfCatalogos, 'categoria', catCod) ||
+        CONFIRMED_PF_INTERNAL_IDS.categoriaNro[catCod.toUpperCase()] ||
+        '';
+      const turnoNro =
+        resolveCatalogNro(this.pfCatalogos, 'turno', turnoCod) ||
+        CONFIRMED_PF_INTERNAL_IDS.turnoNro[turnoCod.toUpperCase()] ||
+        '';
+      const seccionNro =
+        resolveCatalogNro(this.pfCatalogos, 'seccion', seccionCod) ||
+        CONFIRMED_PF_INTERNAL_IDS.seccionNro[seccionCod.toUpperCase()] ||
+        '';
+      const matNro =
+        resolveCatalogNro(this.pfCatalogos, 'materia', matCod) ||
+        CONFIRMED_PF_INTERNAL_IDS.materiaNro[matCod] ||
+        '';
+
+      // Intentar persistir categoria / materia_cod en public.cargos (solo si la columna existe)
+      if (!cargosColsMissing) {
+        const { error: cErr } = await supabase
+          .from('cargos')
+          .update({ categoria: catCod, materia_cod: matCod })
+          .eq('cargo_id', cid);
+        if (cErr) {
+          if (
+            cErr.message?.includes('categoria') ||
+            cErr.message?.includes('materia_cod') ||
+            cErr.message?.includes('column')
+          ) {
+            cargosColsMissing = true;
+          }
+        } else {
+          updatedCargosCol++;
+        }
+      }
+
+      const existing = this.pfMapeosCargos.get(cid);
+      const nextMap: PfMapeoCargo = {
+        mapeo_cargo_id: existing?.mapeo_cargo_id,
+        cargoId: cargo.id,
+        cargo_id: cid,
+        categoriaCod: existing?.categoriaCod || catCod,
+        categoriaNro: existing?.categoriaNro || catNro,
+        categoriaDesc:
+          existing?.categoriaDesc || (catCod === 'DAA6' ? '1 HrCat Nivel Medio' : undefined),
+        turnoCod: existing?.turnoCod || turnoCod,
+        turnoNro: existing?.turnoNro || turnoNro,
+        turnoDesc: existing?.turnoDesc || (turnoCod === 'M' ? 'Mañana' : undefined),
+        gradoCod: existing?.gradoCod || gradoCod,
+        gradoDesc: existing?.gradoDesc,
+        seccionCod: existing?.seccionCod || seccionCod,
+        seccionNro: existing?.seccionNro || seccionNro,
+        seccionDesc: existing?.seccionDesc || (seccionCod === 'A' ? 'SECCION A' : undefined),
+        materiaCod: existing?.materiaCod || matCod,
+        materiaNro: existing?.materiaNro || matNro,
+        materiaDesc: existing?.materiaDesc || cargo.descripcion,
+        secuenciaOverride: existing?.secuenciaOverride,
+        obligacionesDefault: existing?.obligacionesDefault || cargo.obligaciones,
+        sitRevDefault: existing?.sitRevDefault,
+        actualizadoPor: actorEmail,
+        updatedAt: nowIso,
+      };
+
+      const nextStore = new Map(this.pfMapeosCargos);
+      nextStore.set(cid, nextMap);
+      this.pfMapeosCargos = nextStore;
+      updatedMapeos++;
+
+      if (this.pfStorageMode === 'supabase') {
+        mapeoUpserts.push({
+          cargo_id: cid,
+          categoria_cod: nextMap.categoriaCod,
+          categoria_nro: nextMap.categoriaNro,
+          categoria_desc: nextMap.categoriaDesc || null,
+          turno_cod: nextMap.turnoCod,
+          turno_nro: nextMap.turnoNro,
+          turno_desc: nextMap.turnoDesc || null,
+          grado_cod: nextMap.gradoCod,
+          seccion_cod: nextMap.seccionCod,
+          seccion_nro: nextMap.seccionNro,
+          materia_cod: nextMap.materiaCod,
+          materia_nro: nextMap.materiaNro,
+          materia_desc: nextMap.materiaDesc || null,
+          secuencia_override: nextMap.secuenciaOverride || null,
+          obligaciones_default: nextMap.obligacionesDefault || null,
+          sit_rev_default: nextMap.sitRevDefault || null,
+          actualizado_por: actorEmail,
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    if (this.pfStorageMode === 'supabase' && mapeoUpserts.length > 0) {
+      const { error: mErr } = await supabase
+        .from('pf_mapeos_cargos')
+        .upsert(mapeoUpserts, { onConflict: 'cargo_id' });
+      if (this.isMissingTableError(mErr)) {
+        this.pfStorageMode = 'local';
+        this.savePfLocalFallback();
+      }
+    } else {
+      this.savePfLocalFallback();
+    }
+
+    this.notifyListeners();
+    return {
+      matched,
+      unmatched,
+      updatedCargosCol,
+      updatedMapeos,
+      mode: this.pfStorageMode,
+      cargosColsMissing,
+    };
   }
 }
 

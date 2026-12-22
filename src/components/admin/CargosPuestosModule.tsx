@@ -215,6 +215,8 @@ export const CargosPuestosModule: React.FC = () => {
     curso: string;
     seccion: string;
     descripcion: string;
+    categoria: string;
+    materia_cod: string;
     obligaciones: string;
     area: string;
     area_id: number | null;
@@ -228,6 +230,8 @@ export const CargosPuestosModule: React.FC = () => {
     curso: '1',
     seccion: 'A',
     descripcion: '',
+    categoria: '',
+    materia_cod: '',
     obligaciones: '',
     area: '',
     area_id: null,
@@ -446,6 +450,8 @@ export const CargosPuestosModule: React.FC = () => {
       curso: '1',
       seccion: 'A',
       descripcion: '',
+      categoria: '',
+      materia_cod: '',
       obligaciones: '1',
       area: '',
       area_id: null,
@@ -468,6 +474,8 @@ export const CargosPuestosModule: React.FC = () => {
       curso: cleanCursoCode(cargo.curso_raw || cargo.curso),
       seccion: cleanSeccionCode(cargo.seccion_raw || cargo.seccion),
       descripcion: cargo.descripcion,
+      categoria: cargo.categoria || '',
+      materia_cod: cargo.materia_cod || '',
       obligaciones: cargo.obligaciones || '',
       area: cargo.area || '',
       area_id: cargo.area_id ?? null,
@@ -675,7 +683,9 @@ export const CargosPuestosModule: React.FC = () => {
         c.seccion.toLowerCase().includes(q) ||
         formatCargoCompactCode(c).toLowerCase().includes(q) ||
         (c.area || '').toLowerCase().includes(q) ||
-        (c.areaSigla || '').toLowerCase().includes(q)
+        (c.areaSigla || '').toLowerCase().includes(q) ||
+        (c.categoria || '').toLowerCase().includes(q) ||
+        (c.materia_cod || '').toLowerCase().includes(q)
       );
     });
   }, [cargos, turnoFilter, cursoFilter, areaFilter, searchQuery]);
@@ -984,6 +994,21 @@ export const CargosPuestosModule: React.FC = () => {
                                 title={cargo.area}
                               >
                                 {cargo.areaSigla || cargo.area}
+                              </span>
+                            </>
+                          )}
+                          {cargo.categoria && (
+                            <>
+                              <span className="text-slate-300 font-bold select-none">|</span>
+                              <span
+                                className="font-mono font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.2 rounded text-[11px]"
+                                title={
+                                  cargo.materia_cod
+                                    ? `Categoría PF: ${cargo.categoria} · Materia: ${cargo.materia_cod}`
+                                    : `Categoría PF: ${cargo.categoria}`
+                                }
+                              >
+                                {cargo.categoria}
                               </span>
                             </>
                           )}
@@ -2150,6 +2175,35 @@ export const CargosPuestosModule: React.FC = () => {
                     value={cargoForm.obligaciones}
                     onChange={(e) => setCargoForm({ ...cargoForm, obligaciones: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Categoría PF
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ej: DAA6, DAD6, DEF2, DAY2"
+                    value={cargoForm.categoria}
+                    onChange={(e) =>
+                      setCargoForm({ ...cargoForm, categoria: e.target.value.toUpperCase() })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Materia Cód. PF (9 dígitos)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ej: 746060405 o 000004003"
+                    value={cargoForm.materia_cod}
+                    onChange={(e) => setCargoForm({ ...cargoForm, materia_cod: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono"
                   />
                 </div>
               </div>
